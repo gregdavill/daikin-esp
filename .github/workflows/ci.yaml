@@ -10,6 +10,16 @@ env:
   ESPHOME_CONFIG: esphome/esp-daikin-ctrl.yaml
 
 jobs:
+  test:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v6
+
+      - name: Run packet decoder tests
+        run: tests/run.sh
+
   build:
     name: Build firmware
     runs-on: ubuntu-latest

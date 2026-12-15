@@ -1,6 +1,9 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 namespace esphome
 {
@@ -29,8 +32,14 @@ namespace Address
 // Packet types (third byte)
 namespace PacketType
 {
+  constexpr uint8_t BUS_80 = 0x00;            // 80 80 00, no payload
   constexpr uint8_t OPERATING_STATUS = 0x10;
   constexpr uint8_t TEMPERATURES = 0x11;
+  constexpr uint8_t UNKNOWN_12 = 0x12;
+  constexpr uint8_t UNKNOWN_15 = 0x15;
+  constexpr uint8_t HEAT_PUMP = 0x18;
+  constexpr uint8_t UNKNOWN_1F = 0x1F;
+  constexpr uint8_t SCAN = 0x20;
   constexpr uint8_t POLL_AUX = 0x30;
   constexpr uint8_t UNKNOWN_32 = 0x32;
   constexpr uint8_t OUTDOOR_UNIT_NAME = 0x35;
@@ -39,6 +48,9 @@ namespace PacketType
   constexpr uint8_t COUNTER_ALARM = 0x39;
   constexpr uint8_t UNKNOWN_3A = 0x3A;
   constexpr uint8_t UNKNOWN_31 = 0x31;
+  constexpr uint8_t OUTDOOR_UNIT_NAME_A1 = 0xA1;
+  constexpr uint8_t INDOOR_UNIT_NAME_B1 = 0xB1;
+  constexpr uint8_t NOT_SUPPORTED = 0xFF;     // reply to 0x15
 }
 
 // Operating modes
@@ -51,12 +63,20 @@ namespace OperatingMode
   constexpr uint8_t DRY = 0x67;
 }
 
-// Current action/compressor state
+// Active side, 0x38 request byte 3 and 0x10 request byte 2. Not the
+// compressor: it reads COOLING with the unit off. See docs/p1p2-protocol.md.
 namespace ActionState
 {
-  constexpr uint8_t IDLE = 0x00;      // Fan running, compressor off
+  constexpr uint8_t IDLE = 0x00;      // Fan only
   constexpr uint8_t HEATING = 0x01;
   constexpr uint8_t COOLING = 0x02;
+}
+
+// Running state, 0x10 request byte 13 and reply byte 14. Only OFF has been
+// seen on the bus; the other values are in docs/p1p2-protocol.md.
+namespace RunningState
+{
+  constexpr uint8_t OFF = 0x80;
 }
 
 // Fan speed values (bits 4-6, masked with 0x70)
@@ -158,6 +178,251 @@ namespace StatusFlags
 inline float fixed_point_to_float(uint8_t integer, uint8_t fraction)
 {
   return static_cast<float>(integer) + (static_cast<float>(fraction) / 256.0f);
+}
+
+// =============================================================================
+// Decoders
+//
+// Each takes a whole packet (header, payload, CRC) and its length, and
+// returns false if the packet is another type or too short. Byte numbers in
+// docs/p1p2-protocol.md are payload offsets, HEADER_LENGTH less than here.
+// =============================================================================
+
+constexpr size_t HEADER_LENGTH = 3;
+constexpr size_t CRC_LENGTH = 1;
+constexpr size_t MAX_PACKET_LENGTH = 24;
+
+// Same result as the 256 entry table this replaces (reflected poly 0xD9).
+inline uint8_t calculate_crc(const uint8_t *data, size_t length)
+{
+  uint8_t crc = 0;
+  for (size_t i = 0; i < length; i++)
+  {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; bit++)
+    {
+      crc = (crc & 0x01) ? ((crc >> 1) ^ 0xD9) : (crc >> 1);
+    }
+  }
+  return crc;
+}
+
+inline bool crc_ok(const uint8_t *pkt, size_t length)
+{
+  if (length < HEADER_LENGTH + CRC_LENGTH)
+    return false;
+  return calculate_crc(pkt, length - 1) == pkt[length - 1];
+}
+
+inline size_t payload_length(size_t packet_length)
+{
+  if (packet_length < HEADER_LENGTH + CRC_LENGTH)
+    return 0;
+  return packet_length - HEADER_LENGTH - CRC_LENGTH;
+}
+
+// Shortest request to the auxiliary controller that its handler can read.
+inline size_t min_request_length(uint8_t packet_type)
+{
+  size_t payload = 0;
+  switch (packet_type)
+  {
+  case PacketType::OPERATION_CONTROL:
+    payload = 16;
+    break;
+  case PacketType::COUNTER_ALARM:
+    payload = 7;
+    break;
+  default:
+    break;
+  }
+  return HEADER_LENGTH + payload + CRC_LENGTH;
+}
+
+inline bool is_packet(const uint8_t *pkt, uint8_t direction, uint8_t address, uint8_t type)
+{
+  return pkt[0] == direction && pkt[1] == address && pkt[2] == type;
+}
+
+// Packet 0x10, either direction. The reply carries the same fields one byte
+// later than the request.
+struct OperatingStatus
+{
+  bool power;
+  uint8_t target_mode;         // see OperatingMode
+  uint8_t active_side;         // see ActionState
+  uint8_t target_temperature;
+  uint8_t fan_speed;           // see FanSpeed
+  uint8_t running_state;       // see RunningState
+};
+
+inline bool decode_operating_status(const uint8_t *pkt, size_t length, OperatingStatus *out)
+{
+  size_t shift;
+  if (is_packet(pkt, Direction::REQUEST, Address::MAIN_CONTROLLER, PacketType::OPERATING_STATUS))
+    shift = 0;
+  else if (is_packet(pkt, Direction::RESPONSE, Address::MAIN_CONTROLLER, PacketType::OPERATING_STATUS))
+    shift = 1;
+  else
+    return false;
+
+  if (payload_length(length) < 14 + shift)
+    return false;
+
+  const uint8_t *payload = &pkt[HEADER_LENGTH + shift];
+  out->power = (payload[0] & PowerState::ON) != 0;
+  out->target_mode = payload[1];
+  out->active_side = payload[2];
+  out->target_temperature = payload[3];
+  out->fan_speed = payload[5];
+  out->running_state = payload[13];
+  return true;
+}
+
+// Packet 0x11 request: the main controller's own sensor.
+inline bool decode_controller_temperature(const uint8_t *pkt, size_t length, float *out)
+{
+  if (!is_packet(pkt, Direction::REQUEST, Address::MAIN_CONTROLLER, PacketType::TEMPERATURES))
+    return false;
+  if (payload_length(length) < 7)
+    return false;
+  *out = fixed_point_to_float(pkt[TemperaturePacket::INDOOR_TEMP_OFFSET],
+                              pkt[TemperaturePacket::INDOOR_TEMP_OFFSET + 1]);
+  return true;
+}
+
+// Packet 0x11 reply: the indoor unit's two sensors.
+struct UnitTemperatures
+{
+  float intake;   // published as "outdoor intake"
+  float coil;     // published as "coolant"
+};
+
+inline bool decode_unit_temperatures(const uint8_t *pkt, size_t length, UnitTemperatures *out)
+{
+  if (!is_packet(pkt, Direction::RESPONSE, Address::MAIN_CONTROLLER, PacketType::TEMPERATURES))
+    return false;
+  if (payload_length(length) < 13)
+    return false;
+  out->intake = fixed_point_to_float(pkt[TemperaturePacket::OUTDOOR_INTAKE_TEMP_OFFSET],
+                                     pkt[TemperaturePacket::OUTDOOR_INTAKE_TEMP_OFFSET + 1]);
+  out->coil = fixed_point_to_float(pkt[TemperaturePacket::COOLANT_TEMP_OFFSET],
+                                   pkt[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
+  return true;
+}
+
+// Packet 80 00 18: heat pump on or off.
+inline bool decode_heat_pump(const uint8_t *pkt, size_t length, bool *out)
+{
+  if (!is_packet(pkt, Direction::INIT, Address::MAIN_CONTROLLER, PacketType::HEAT_PUMP))
+    return false;
+  if (payload_length(length) < 1)
+    return false;
+  *out = (pkt[HEADER_LENGTH] & 0x01) != 0;
+  return true;
+}
+
+// True for every packet type listed in docs/p1p2-protocol.md.
+inline bool is_known_packet(const uint8_t *pkt)
+{
+  switch (pkt[2])
+  {
+  case PacketType::BUS_80:
+    return pkt[0] == Direction::INIT;
+  case PacketType::OPERATING_STATUS:
+  case PacketType::TEMPERATURES:
+  case PacketType::UNKNOWN_12:
+  case PacketType::UNKNOWN_15:
+  case PacketType::HEAT_PUMP:
+  case PacketType::UNKNOWN_1F:
+  case PacketType::SCAN:
+  case PacketType::POLL_AUX:
+  case PacketType::UNKNOWN_31:
+  case PacketType::UNKNOWN_32:
+  case PacketType::OUTDOOR_UNIT_NAME:
+  case PacketType::INDOOR_UNIT_NAME:
+  case PacketType::OPERATION_CONTROL:
+  case PacketType::COUNTER_ALARM:
+  case PacketType::UNKNOWN_3A:
+  case PacketType::OUTDOOR_UNIT_NAME_A1:
+  case PacketType::INDOOR_UNIT_NAME_B1:
+  case PacketType::NOT_SUPPORTED:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Remembers the last packet seen for each header, so that a packet is logged
+// when it changes and not every time it is sent.
+class ChangeTracker
+{
+public:
+  enum Result
+  {
+    SAME,
+    CHANGED,
+    NEW,
+  };
+
+  // Headers seen on the bus: 17 scan addresses and about 25 others.
+  static constexpr size_t SLOTS = 48;
+
+  Result update(const uint8_t *pkt, size_t length)
+  {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < length; i++)
+    {
+      hash = (hash ^ pkt[i]) * 16777619u;
+    }
+
+    for (size_t i = 0; i < this->used_; i++)
+    {
+      Slot &slot = this->slots_[i];
+      if (memcmp(slot.header, pkt, HEADER_LENGTH) != 0)
+        continue;
+      if (slot.hash == hash)
+        return SAME;
+      slot.hash = hash;
+      return CHANGED;
+    }
+
+    if (this->used_ < SLOTS)
+    {
+      Slot &slot = this->slots_[this->used_++];
+      memcpy(slot.header, pkt, HEADER_LENGTH);
+      slot.hash = hash;
+    }
+    return NEW;
+  }
+
+protected:
+  struct Slot
+  {
+    uint8_t header[HEADER_LENGTH];
+    uint32_t hash;
+  };
+
+  Slot slots_[SLOTS] = {};
+  size_t used_ = 0;
+};
+
+// "len=05 pkt=[00 04 20 34 d0]", the format tools/p1p2log.py reads. Room for
+// a full packet is PACKET_STRING_LENGTH.
+constexpr size_t PACKET_STRING_LENGTH = 16 + MAX_PACKET_LENGTH * 3;
+
+inline void format_packet(char *out, size_t out_size, const uint8_t *pkt, size_t length)
+{
+  int pos = snprintf(out, out_size, "len=%02u pkt=[", static_cast<unsigned>(length));
+  for (size_t i = 0; i < length && pos > 0 && static_cast<size_t>(pos) + 4 < out_size; i++)
+  {
+    pos += snprintf(out + pos, out_size - pos, i ? " %02x" : "%02x", pkt[i]);
+  }
+  if (pos > 0 && static_cast<size_t>(pos) + 1 < out_size)
+  {
+    out[pos++] = ']';
+    out[pos] = 0;
+  }
 }
 
 // Temperature change threshold for publishing state updates
