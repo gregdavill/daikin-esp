@@ -12,9 +12,10 @@ esp32:
       flash_chip: generic
   variant: ESP32C3
 
-# Enable logging
+# Packets are logged at DEBUG when they change. VERY_VERBOSE logs every
+# packet, for bus captures (docs/p1p2-protocol.md); it slows the device.
 logger:
-  level: VERY_VERBOSE
+  level: DEBUG
   hardware_uart: UART0
   baud_rate: 2500000
 
