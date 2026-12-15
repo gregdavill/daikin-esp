@@ -22,12 +22,18 @@ Sources, as named in the tables:
 
 | File | State | Packets |
 |---|---|---|
-| `captures/20261215-off.log` | Unit off, 300 s, about 27 C indoors | 3141, no CRC errors |
+| `captures/20261215-off.log` | Unit off, 300 s, about 27 C indoors | 3141 |
+| `captures/20261215-cool-running.log` | Cool, setpoint 25, fan medium, compressor running | 1955 |
+| `captures/20261215-wall-fan-speeds.log` | Wall controller: fan low, high, medium | 1578 |
+| `captures/20261215-wall-setpoint-compressor-cycle.log` | Wall controller: setpoint 25, 23, 25. The compressor stops at 23:09:30 and restarts at 23:13:35 by itself | 5207 |
+| `captures/20261215-wall-fan-only.log` | Wall controller: cool to fan only | 3047 |
+| `captures/20261215-wall-dry.log` | Wall controller: fan only to dry | 2418 |
+| `captures/20261215-wall-auto.log` | Wall controller: dry to "auto" (the bus shows cool) | 1895 |
+| `captures/20261215-wall-power-cycle.log` | Wall controller: off, on | 1256 |
+| `captures/20261215-ha-off-cool-setpoint-fan.log` | Home Assistant: off, cool, setpoint 24, fan low, setpoint 25, fan medium. Includes the API command lines | 3184 |
 
-Everything below is from the unit **off**. Fields that only move when it runs
-(compressor state, change flags, fan speeds, heat mode) are from P1P2MQTT
-until a capture confirms them. The captures still needed are listed at the
-end.
+No capture has a CRC error. Heat has not been captured; its values are from
+P1P2MQTT.
 
 To take a capture, set `logger: level: VERY_VERBOSE` so every packet is
 logged. At the default DEBUG level the component logs a packet only when its
@@ -97,14 +103,38 @@ Request `00 00 10`, 20 bytes. Component: **ignored**.
 
 | Byte | Seen | Meaning | Source |
 |---|---|---|---|
-| 0 | 00 | Power: 00 off, 01 on | P1P2MQTT |
-| 1 | 62 | Target mode: 60 fan, 61 heat, 62 cool, 63 auto, 67 dry | P1P2MQTT |
-| 2 | 02 | Active side: 00 fan only, 01 heat, 02 cool. Reads 02 with the unit off, so it is not the compressor | P1P2MQTT, capture |
-| 3 | 19 | Target temperature, 25 | P1P2MQTT |
-| 5 | 31 | Fan speed in bits 6..5; low bits `10001` | P1P2MQTT |
+| 0 | 00, 01 | Power: 00 off, 01 on | capture |
+| 1 | 60, 62, 67 | Target mode: 60 fan, 62 cool, 67 dry seen; 61 heat and 63 auto from P1P2MQTT | capture |
+| 2 | 00, 02 | Active side: 00 in fan only, 02 in cool and dry, 01 heat. Reads 02 with the unit off, so it is not the compressor | capture |
+| 3 | 17..19 | Target temperature | capture |
+| 5 | 11, 31, 51 | Fan speed: low, medium, high | capture |
 | 7 | 02 | Unknown | |
-| 13 | 80 | Running state: 80 off, 05 standby, 27 or 2F compressor and fan on, A2 unload | P1P2MQTT; 80 matches the capture |
+| 13 | see below | Running state bits | capture |
 | 14 | 40 | Unknown | |
+
+Running state, byte 13 of the request and 14 of the reply. The reply changes
+first, by up to a second.
+
+| Bit | Meaning |
+|---|---|
+| 01 | Unit on |
+| 02 | Demand: set just before the compressor starts, cleared just before it stops |
+| 04 | Indoor fan commanded on |
+| 20 | Compressor running |
+| 80 | Indoor fan stopped |
+
+| Value | Seen when |
+|---|---|
+| 80 | Off |
+| 82 | Off, for 25 s after switching off |
+| 05 | On, fan running, compressor stopped (cool at rest, or fan only) |
+| 07 | About to start the compressor; also 30 s in fan only |
+| 27 | Cooling or drying, compressor running |
+| 25 | For 1 to 2 s as the compressor stops |
+| 81, 83, a3 | Dry starting: fan stopped for 66 s, then demand, then compressor, then 27 |
+
+The compressor bit agrees with the coil temperature (0x11) and the speed
+bytes in 0x1F in every capture.
 
 Reply `40 00 10`, 20 bytes. Component: **ignored**.
 
@@ -137,8 +167,8 @@ Reply `40 00 11`, 13 bytes (8 in P1P2MQTT). Component: **decoded**.
 
 | Byte | Seen | Meaning | Source |
 |---|---|---|---|
-| 5..6 | 1e 20, 1e 38 | f8.8, 30.1 to 30.2. Published as "outdoor intake". P1P2MQTT calls it the indoor unit's air intake (return air) | capture; meaning open |
-| 11..12 | 1b b0, 1b cc | f8.8, 27.7 to 27.8. Published as "coolant" | capture; meaning is the code's |
+| 5..6 | 1e 20 off, 18 xx cooling | f8.8. Published as "outdoor intake". It is the indoor unit's return air: 30.1 with the unit off, falling to 24.3 within minutes of cooling starting. P1P2MQTT agrees | capture |
+| 11..12 | 1b cc off, 07..0a cooling | f8.8. Published as "coolant". Refrigerant at the indoor coil: 27.8 off, 7 to 10 with the compressor running, back to 20 within two minutes of it stopping | capture |
 
 ### 0x12
 
@@ -178,7 +208,7 @@ supported". Not in P1P2MQTT, which has the FF reply answering 0x1F instead.
 
 | Byte | Seen | Meaning | Source |
 |---|---|---|---|
-| 0 | 00 | Heat pump: 00 off, 01 on | P1P2MQTT |
+| 0 | 00, 01 | Unit on, following the power byte by 2 s. Not the compressor: it stays 01 while the compressor is stopped | capture |
 
 ### 0x1F
 
@@ -191,10 +221,14 @@ Request `00 00 1f`, no payload. Reply `40 00 1f`, 20 bytes. Component:
 
 | Byte | Seen | Meaning | Source |
 |---|---|---|---|
-| 1..2 | 8c 1e, a8 1e, c2 1e | Fraction first, then degrees: 30.5 to 30.8. Tracks 0x12 reply 4..5 | capture, guess |
-| 3..4 | e6 1b, 02 1c | Fraction first: 27.9 to 28.0. Close to 0x11 reply 11..12 | capture, guess |
-| 5..6 | 21 ff | Unknown. As a signed fraction-first value, -0.87 | guess |
-| 7 | 23 | Unknown. 35 | |
+| 0 | 00; 17..32 running | Compressor speed: 0 when stopped, 23 after a start, ramping to 46 to 50 | capture, guess |
+| 1..2 | 8c 1e, a8 1e, c2 1e | Fraction first, then degrees: 30.5 to 30.8 off, 27 cooling. Tracks 0x12 reply 4..5 | capture, guess |
+| 3..4 | e6 1b, 02 1c | Fraction first: 27.9 off; 33 with the compressor running, 23 a few minutes after it stops | capture, guess |
+| 5 | 21 off, 2b..34 on | Whole degrees, rises with running | guess |
+| 6 | ff | Unknown | |
+| 7 | 23 off, 1f..2d on | Whole degrees | guess |
+| 10..11 | 00 00, 08 53..56 | Zero when stopped for a while | |
+| 13 | 00; 0a, 1a..38 | Second speed-like value: 0 stopped, 10 just before a start, 26 to 56 running | capture, guess |
 | 16 | 02 | Unknown | |
 | 19 | 80 | Unknown | |
 
@@ -258,20 +292,28 @@ Request `00 f0 38`, 20 bytes (16 in P1P2MQTT). Component: **handled**.
 
 | Byte | Seen | Meaning | Source | Component |
 |---|---|---|---|---|
-| 0 | 00 | Power: 00 off, 01 on, 02 turning off, 03 turning on (one cycle each) | P1P2MQTT | Compared with 00, so 02 reads as on |
-| 2 | 62 | Target mode, as 0x10 byte 1 | P1P2MQTT | Mode |
-| 3 | 02 | Active side, as 0x10 byte 2 | P1P2MQTT, capture | Used as the action |
-| 4 | 19 | Cooling setpoint, 25 | P1P2MQTT | Target in cool only |
-| 5 | 00 | 80 for one cycle on a change | P1P2MQTT | |
-| 6 | 31 | Cooling fan: bits 6..5 speed (11 low, 31 medium, 51 high), bit 7 on a change | P1P2MQTT | Fan mode |
+| 0 | 00..03 | Power: 00 off, 01 on. When the wall controller switches, 02 (turning off) or 03 (turning on) for one cycle first. Bit 0 is the state | capture | Compared with 00, so 02 reads as on for a cycle |
+| 2 | 60, 62, 67 | Target mode, as 0x10 byte 1. When the wall controller changes mode it sends the new mode with 90 added for one cycle first: f0, f7, f2 | capture | Mode. The marked value is echoed in the reply and decoded as "off" |
+| 3 | 00, 02 | Active side, as 0x10 byte 2 | capture | Used as the action |
+| 4 | 17..19 | Cooling setpoint. Also the setpoint in fan only and dry | capture | Target in cool only |
+| 5 | 00, 80 | 80 for one cycle when the wall controller changes the setpoint | capture | |
+| 6 | 11, 31, 51 | Cooling fan: low, medium, high. Bit 7 set for one cycle when the wall controller changes it (91, b1, d1) | capture | Fan mode. The flag is echoed in the reply |
 | 8 | 11 | Heating setpoint, 17 | P1P2MQTT | Target in heat only |
 | 9 | 00 | 80 for one cycle on a change | P1P2MQTT | |
-| 10 | 31 | Heating fan, as byte 6 | P1P2MQTT | Copied to the reply |
+| 10 | 11, 31 | Heating fan, as byte 6. The wall controller changes only the fan of the current mode | capture | Copied to the reply |
 | 11 | 01 | Unknown | | Copied to the reply |
 | 13 | 2a | Unknown | | |
 | 14 | 10 | P1P2MQTT has 00 or 01 here, 01 to confirm clearing an error | | |
-| 15 | c0 | "Fan mode?" in P1P2MQTT, which also lists fan mode 0 manual and 3 auto | P1P2MQTT | Copied to the reply |
-| 16..19 | 38 18 c7 30 | Unknown; not present on the other unit | capture | |
+| 15 | c0 | "Fan mode?" in P1P2MQTT | P1P2MQTT | Copied to the reply |
+| 16 | 38 | Unknown | capture | |
+| 17 | 18, 19 | 19 while the wall controller's display is awake (from a button press until about 30 s after the last) | capture | |
+| 18..19 | c7 30 | Unknown | capture | |
+
+The wall controller's "auto" mode does not appear on the bus. With the
+display showing auto the mode byte is 62 (cool) and no packet differs from
+plain cool; the controller chooses the side itself. Mode 63 has not been
+seen. A mode set from Home Assistant leaves the display on auto when it
+matches what auto had chosen.
 
 Reply `40 f0 38`, 17 bytes (15 in P1P2MQTT):
 
@@ -291,8 +333,18 @@ Reply `40 f0 38`, 17 bytes (15 in P1P2MQTT):
 | 9 | Copy of request byte 11 | |
 | 13 | Copy of request byte 15; 20 or'd in when power is on | |
 
+Changes made in the reply are adopted by the wall controller on its next
+request, about half a second later (capture `ha-off-cool-setpoint-fan`):
+
+| Change | Reply bytes | Result |
+|---|---|---|
+| Off | byte 0 = 00 | Unit off, no 02 step |
+| Cool | byte 0 = 01, byte 1 = 62, byte 3 = 80 | Unit on in cool |
+| Setpoint 24 | byte 2 = 18, no flag | Adopted |
+| Fan low | bytes 4 and 8 = 91 | Both the cooling and heating fan become 11 |
+
 P1P2MQTT shows bit 7 clear in reply bytes 4 and 8 and does not mention 80 in
-byte 3. The component's flags work on the author's unit and are left alone.
+byte 3; both are accepted here.
 
 ### 0x39 filter
 
@@ -311,35 +363,41 @@ zero bytes without reading it.
 02 00 00 00 07 00 1e 00 1e 00 80 80
 ```
 
-Bytes 6 and 8 are both 1e (30). Unknown.
+Bytes 6 and 8 are whole degrees: both 30 with the unit off; 24 to 25 and 26
+to 29 while cooling. Byte 6 follows the return air (0x11 reply 5..6). Byte 8
+is not identified.
 
 ## What the component gets wrong or misses
 
-To be confirmed by captures with the unit running.
+Each is from the captures unless marked.
 
-1. The climate action comes from 0x38 byte 3, the active side, which reads
-   cool with the unit off. On in cool mode it reports cooling whether or not
-   the compressor runs. The compressor state is 0x10 byte 13 and 0x18 byte 0.
-2. "Outdoor intake" (0x11 reply 5..6) is the indoor unit's return air in
-   P1P2MQTT.
-3. A new setpoint is dropped in auto, dry and fan modes, and the setpoint is
-   not read back in those modes.
-4. Power values 02 and 03 are not handled.
-5. A heating setpoint of 17 is below the 18 minimum the component offers.
-6. The filter test is an equality; there is no filter reset.
-7. Packets 0x10, 0x12, 0x15, 0x18, 0x1F, 0x20, 0xA1 and 0xB1 are not used.
-   (They are logged when they change, and a type missing from this file is
-   logged as a warning.)
+1. The climate action comes from 0x38 byte 3, the active side. It reads cool
+   whenever the mode is cool, including the four minutes the compressor was
+   stopped. The compressor is bit 20 of the 0x10 running state.
+2. "Outdoor intake" (0x11 reply 5..6) is the indoor unit's return air.
+3. The wall controller's mode-change marker (f0, f2, f7) is echoed in the
+   reply and decoded as an unknown mode, which shows as off for a cycle.
+4. The wall controller's fan change flag (bit 7) is echoed in the reply.
+5. Power values 02 and 03 are compared whole: 02 reads as on for a cycle.
+6. A setpoint from Home Assistant is dropped in dry and fan only, and not
+   read back in those modes. The unit carries the cooling setpoint in both.
+7. Home Assistant is offered an auto mode (63) that this wall controller
+   never sends. Not tried: auto could choose heat.
+8. A fan change from Home Assistant sets the heating fan as well as the
+   cooling one; the wall controller keeps them separate.
+9. A heating setpoint of 17 is below the 18 minimum the component offers
+   (from the off capture; heat not tested).
+10. The filter test is an equality; there is no filter reset (not tested,
+    the filter alarm was not up).
+11. Packets 0x12, 0x15, 0x1F, 0x20, 0xA1 and 0xB1 are not used. (They are
+    logged when they change, and a type missing from this file is logged as
+    a warning.)
 
 ## Captures still needed
 
-Each held for 3 minutes, named `DATE-STATE.log`:
-
-- cool with the compressor running; cool at the setpoint
-- heat; fan only; dry; auto
-- each fan speed
-- a setpoint change, a mode change and on/off, once from the wall controller
-  and once from Home Assistant
-- off to cool from Home Assistant (issue 12)
+- heat, and a mode change to and from it
+- auto (63) sent from Home Assistant, in weather where heat does no harm
+- cool set from Home Assistant with the wall controller in plain cool and
+  in auto (issue 12)
 - the filter alarm, when it next comes up
 - bus power-up, for 0x30, 0x31 and 0x32
