@@ -17,7 +17,7 @@ git_ref_TextSensor = git_ref_ns.class_(
     "GitRefTextSensor", text_sensor.TextSensor, cg.PollingComponent
 )
 
-CONFIG_SCHEMA = (
+CONFIG_SCHEMA = cv.All(
     text_sensor.text_sensor_schema(
         git_ref_TextSensor,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
@@ -36,7 +36,10 @@ CONFIG_SCHEMA = (
             cv.Optional("abbrev"): cv.positive_int,
         }
     )
-    .extend(cv.polling_component_schema("never"))
+    .extend(cv.polling_component_schema("never")),
+    # git describe refuses --dirty and --broken when given a commit-ish
+    cv.has_at_most_one_key("commit-ish", "dirty"),
+    cv.has_at_most_one_key("commit-ish", "broken"),
 )
 
 # Describe the repository this component is in, wherever the build is run
@@ -46,8 +49,6 @@ COMPONENT_DIR = Path(__file__).resolve().parent
 
 
 def produce_git_describe(config):
-    dirty_postfix = ""
-
     COMMAND = ["git", "-C", str(COMPONENT_DIR), "describe"]
 
     if config.get("all", False):
@@ -63,12 +64,13 @@ def produce_git_describe(config):
         COMMAND.append(f"--abbrev={config['abbrev']}")
     if "broken" in config:
         COMMAND.append(f"--broken={config['broken']}")
+    if "dirty" in config:
+        COMMAND.append(f"--dirty={config['dirty']}")
     if "commit-ish" in config:
         COMMAND.append(f"{config['commit-ish']}")
 
     _LOGGER.info("  Command: %s", COMMAND)
     _describe = git.run_git_command(COMMAND)
-    _describe += dirty_postfix
     _LOGGER.info("  GIT Describe result: %s", _describe)
 
     return _describe
