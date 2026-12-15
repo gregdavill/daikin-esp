@@ -126,7 +126,7 @@ first, by up to a second.
 | Value | Seen when |
 |---|---|
 | 80 | Off |
-| 82 | Off, for 25 s after switching off |
+| 82 | Off, from 12 s after switching off until switched on again 25 s later |
 | 05 | On, fan running, compressor stopped (cool at rest, or fan only) |
 | 07 | About to start the compressor; also 30 s in fan only |
 | 27 | Cooling or drying, compressor running |
@@ -294,7 +294,7 @@ Request `00 f0 38`, 20 bytes (16 in P1P2MQTT). Component: **handled**.
 |---|---|---|---|---|
 | 0 | 00..03 | Power: 00 off, 01 on. When the wall controller switches, 02 (turning off) or 03 (turning on) for one cycle first. Bit 0 is the state | capture | Compared with 00, so 02 reads as on for a cycle |
 | 2 | 60, 62, 67 | Target mode, as 0x10 byte 1. When the wall controller changes mode it sends the new mode with 90 added for one cycle first: f0, f7, f2 | capture | Mode. The marked value is echoed in the reply and decoded as "off" |
-| 3 | 00, 02 | Active side, as 0x10 byte 2 | capture | Used as the action |
+| 3 | 00, 02 | Active side, as 0x10 byte 2 | capture | Not used; the action comes from the 0x10 reply |
 | 4 | 17..19 | Cooling setpoint. Also the setpoint in fan only and dry | capture | Target in cool only |
 | 5 | 00, 80 | 80 for one cycle when the wall controller changes the setpoint | capture | |
 | 6 | 11, 31, 51 | Cooling fan: low, medium, high. Bit 7 set for one cycle when the wall controller changes it (91, b1, d1) | capture | Fan mode. The flag is echoed in the reply |
@@ -369,7 +369,8 @@ is not identified.
 
 ## What the component gets wrong or misses
 
-Each is from the captures unless marked.
+Each is from the captures unless marked. Items 1, 3, 4 and 5 are fixed in
+the code and item 2 is a naming question; the rest are open.
 
 1. The climate action comes from 0x38 byte 3, the active side. It reads cool
    whenever the mode is cool, including the four minutes the compressor was
