@@ -29,7 +29,10 @@ Everything below is from the unit **off**. Fields that only move when it runs
 until a capture confirms them. The captures still needed are listed at the
 end.
 
-To take a capture (the firmware must log at VERY_VERBOSE):
+To take a capture, set `logger: level: VERY_VERBOSE` so every packet is
+logged. At the default DEBUG level the component logs a packet only when its
+bytes change, in the same `pkt=[...]` form, so the tool reads those logs too
+(the counts then mean changes, not packets).
 
 ```
 esphome logs esp-daikin-ctrl.yaml --device ADDRESS > raw.log
@@ -324,8 +327,9 @@ To be confirmed by captures with the unit running.
 4. Power values 02 and 03 are not handled.
 5. A heating setpoint of 17 is below the 18 minimum the component offers.
 6. The filter test is an equality; there is no filter reset.
-7. Packets 0x10, 0x12, 0x15, 0x18, 0x1F, 0x20, 0xA1 and 0xB1 are dropped
-   without a log line, and no handler checks the packet length.
+7. Packets 0x10, 0x12, 0x15, 0x18, 0x1F, 0x20, 0xA1 and 0xB1 are not used.
+   (They are logged when they change, and a type missing from this file is
+   logged as a warning.)
 
 ## Captures still needed
 
