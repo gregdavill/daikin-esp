@@ -1,4 +1,6 @@
 import logging
+from pathlib import Path
+
 from esphome import git
 
 from esphome.components import text_sensor
@@ -37,14 +39,16 @@ CONFIG_SCHEMA = (
     .extend(cv.polling_component_schema("never"))
 )
 
+# Describe the repository this component is in, wherever the build is run
+# from. A config that includes this one from another directory, or a build
+# started by the ESPHome dashboard, runs in a different working directory.
+COMPONENT_DIR = Path(__file__).resolve().parent
+
+
 def produce_git_describe(config):
     dirty_postfix = ""
 
-    GIT_ROOT_DIR = git.run_git_command(
-        ["git", "rev-parse"]
-    )
-
-    COMMAND = ["git", "describe"]
+    COMMAND = ["git", "-C", str(COMPONENT_DIR), "describe"]
 
     if config.get("all", False):
         COMMAND.append("--all")
