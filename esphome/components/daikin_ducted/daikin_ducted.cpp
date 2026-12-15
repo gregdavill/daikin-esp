@@ -59,17 +59,23 @@ namespace esphome
       }
     }
 
-    static climate::ClimateAction p1p2_to_climate_action(uint8_t action)
+    static climate::ClimateAction activity_to_climate_action(Activity activity)
     {
-      switch (action)
+      switch (activity)
       {
-      case ActionState::HEATING:
-        return climate::CLIMATE_ACTION_HEATING;
-      case ActionState::COOLING:
-        return climate::CLIMATE_ACTION_COOLING;
-      case ActionState::IDLE:
-      default:
+      case Activity::IDLE:
+        return climate::CLIMATE_ACTION_IDLE;
+      case Activity::FAN:
         return climate::CLIMATE_ACTION_FAN;
+      case Activity::COOLING:
+        return climate::CLIMATE_ACTION_COOLING;
+      case Activity::HEATING:
+        return climate::CLIMATE_ACTION_HEATING;
+      case Activity::DRYING:
+        return climate::CLIMATE_ACTION_DRYING;
+      case Activity::OFF:
+      default:
+        return climate::CLIMATE_ACTION_OFF;
       }
     }
 
@@ -164,6 +170,30 @@ namespace esphome
       }
     }
 
+    // The indoor unit's 0x10 reply: the action and the compressor state.
+    void DaikinClimate::handle_status_packet(const uint8_t *buffer, size_t length)
+    {
+      OperatingStatus status;
+      if (!decode_operating_status(buffer, length, &status))
+      {
+        ESP_LOGW(TAG, "Status packet too short (len=%u)", static_cast<unsigned>(length));
+        return;
+      }
+
+      if (this->compressor_binary_sensor_ != nullptr)
+      {
+        this->compressor_binary_sensor_->publish_state(status.power && compressor_running(status.running_state));
+      }
+
+      climate::ClimateAction new_action = activity_to_climate_action(activity(status));
+      if (new_action != this->action)
+      {
+        this->action = new_action;
+        this->publish_state();
+        this->sync_auxiliary_climate();
+      }
+    }
+
     void DaikinClimate::handle_control_packet(const uint8_t *payload)
     {
       ESP_LOGV(TAG, "Control message (0x38)");
@@ -174,14 +204,14 @@ namespace esphome
       ControlResponse response = {
           .header = {Direction::RESPONSE, Address::AUX_CONTROLLER, PacketType::OPERATION_CONTROL},
           .power_status = static_cast<uint8_t>(payload[ControlRequest::POWER_STATUS] & PowerState::ON),
-          .operating_mode = payload[ControlRequest::OPERATING_MODE],
+          .operating_mode = plain_mode(payload[ControlRequest::OPERATING_MODE]),
           .cooling_setpoint = payload[ControlRequest::COOLING_SETPOINT],
           .unknown_6 = 0x00,
-          .cooling_fan_speed = payload[ControlRequest::COOLING_FAN_SPEED],
+          .cooling_fan_speed = plain_fan(payload[ControlRequest::COOLING_FAN_SPEED]),
           .unknown_8 = 0x00,
           .heating_setpoint = payload[ControlRequest::HEATING_SETPOINT],
           .unknown_10 = 0x00,
-          .heating_fan_speed = payload[ControlRequest::HEATING_FAN_SPEED],
+          .heating_fan_speed = plain_fan(payload[ControlRequest::HEATING_FAN_SPEED]),
           .unknown_12 = payload[ControlRequest::UNKNOWN_11],
           .unknown_13 = 0x00,
           .unknown_14 = 0x00,
@@ -212,13 +242,13 @@ namespace esphome
       {
         // Read mode from device
         climate::ClimateMode new_mode;
-        if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
+        if (!power_is_on(payload[ControlRequest::POWER_STATUS]))
         {
           new_mode = climate::CLIMATE_MODE_OFF;
         }
         else
         {
-          new_mode = p1p2_to_climate_mode(payload[ControlRequest::OPERATING_MODE]);
+          new_mode = p1p2_to_climate_mode(plain_mode(payload[ControlRequest::OPERATING_MODE]));
         }
 
         if (new_mode != this->mode)
@@ -239,22 +269,7 @@ namespace esphome
         }
       }
 
-      // Handle action state (always read from device)
-      climate::ClimateAction new_action;
-      if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
-      {
-        new_action = climate::CLIMATE_ACTION_OFF;
-      }
-      else
-      {
-        new_action = p1p2_to_climate_action(payload[ControlRequest::CURRENT_ACTION]);
-      }
-
-      if (new_action != this->action)
-      {
-        this->action = new_action;
-        state_changed = true;
-      }
+      // The action comes from the status packet, see handle_status_packet().
 
       // Handle fan speed changes
       if (this->fan_updated)
@@ -429,6 +444,13 @@ namespace esphome
       if (address == Address::MAIN_CONTROLLER && packet_type == PacketType::TEMPERATURES)
       {
         self->handle_temperature_packet(buffer, buffer_length);
+        return;
+      }
+
+      if (direction == Direction::RESPONSE && address == Address::MAIN_CONTROLLER &&
+          packet_type == PacketType::OPERATING_STATUS)
+      {
+        self->handle_status_packet(buffer, buffer_length);
         return;
       }
 

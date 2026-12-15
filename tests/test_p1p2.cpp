@@ -37,6 +37,68 @@ static const uint8_t FILTER_REQ[] = {0x00, 0xf0, 0x39, 0x00, 0x00, 0x00, 0x00, 0
 static const uint8_t SCAN_REQ[] = {0x00, 0x04, 0x20, 0x34, 0xd0};
 static const uint8_t NOT_SUPPORTED[] = {0x40, 0x00, 0xff, 0xe3};
 
+// Build a 0x10 reply as the indoor unit sends it, from the fields that vary.
+static OperatingStatus status(bool power, uint8_t mode, uint8_t side, uint8_t state)
+{
+  uint8_t pkt[sizeof(STATUS_REPLY)];
+  memcpy(pkt, STATUS_REPLY, sizeof(pkt));
+  pkt[3] = power ? 0x01 : 0x00;
+  pkt[5] = mode;
+  pkt[6] = side;
+  pkt[17] = state;
+  pkt[sizeof(pkt) - 1] = calculate_crc(pkt, sizeof(pkt) - 1);
+  OperatingStatus s = {};
+  CHECK(decode_operating_status(pkt, sizeof(pkt), &s));
+  return s;
+}
+
+// Running states from 20261215-*.log.
+static void test_activity()
+{
+  CHECK(activity(status(false, 0x62, 0x02, 0x80)) == Activity::OFF);
+  CHECK(activity(status(false, 0x62, 0x02, 0x82)) == Activity::OFF);
+  CHECK(activity(status(true, 0x62, 0x02, 0x27)) == Activity::COOLING);
+  CHECK(activity(status(true, 0x62, 0x02, 0x25)) == Activity::COOLING);
+  // Cool with the compressor stopped, and the step before it starts.
+  CHECK(activity(status(true, 0x62, 0x02, 0x05)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x62, 0x02, 0x07)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x60, 0x00, 0x05)) == Activity::FAN);
+  CHECK(activity(status(true, 0x60, 0x00, 0x07)) == Activity::FAN);
+  // Dry: fan stopped, demand, compressor, then running.
+  CHECK(activity(status(true, 0x67, 0x02, 0x81)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x67, 0x02, 0x83)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x67, 0x02, 0xa3)) == Activity::DRYING);
+  CHECK(activity(status(true, 0x67, 0x02, 0x27)) == Activity::DRYING);
+  // Heat is from P1P2MQTT, not captured.
+  CHECK(activity(status(true, 0x61, 0x01, 0x27)) == Activity::HEATING);
+
+  CHECK(compressor_running(0x27));
+  CHECK(compressor_running(0xa3));
+  CHECK(!compressor_running(0x05));
+  CHECK(!compressor_running(0x80));
+}
+
+// 0x38 request bytes as the wall controller sends them during a change.
+static void test_control_fields()
+{
+  CHECK(!power_is_on(0x00));
+  CHECK(power_is_on(0x01));
+  CHECK(!power_is_on(0x02)); // turning off
+  CHECK(power_is_on(0x03));  // turning on
+
+  CHECK(plain_mode(0x62) == OperatingMode::COOL);
+  CHECK(plain_mode(0xf0) == OperatingMode::FAN_ONLY);
+  CHECK(plain_mode(0xf2) == OperatingMode::COOL);
+  CHECK(plain_mode(0xf7) == OperatingMode::DRY);
+  CHECK(plain_mode(0x61) == OperatingMode::HEAT);
+  CHECK(plain_mode(0x63) == OperatingMode::AUTO);
+
+  CHECK(plain_fan(0x31) == 0x31);
+  CHECK(plain_fan(0x91) == 0x11);
+  CHECK(plain_fan(0xb1) == 0x31);
+  CHECK(plain_fan(0xd1) == 0x51);
+}
+
 static void test_crc()
 {
   CHECK(crc_ok(STATUS_REQ, sizeof(STATUS_REQ)));
@@ -176,6 +238,8 @@ static void test_format_packet()
 int main()
 {
   test_crc();
+  test_activity();
+  test_control_fields();
   test_operating_status();
   test_temperatures();
   test_heat_pump();

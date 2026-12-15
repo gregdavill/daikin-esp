@@ -61,6 +61,8 @@ namespace OperatingMode
   constexpr uint8_t COOL = 0x62;
   constexpr uint8_t AUTO = 0x63;
   constexpr uint8_t DRY = 0x67;
+  // Added to the new mode for one cycle when the main controller changes it.
+  constexpr uint8_t CHANGE_MARKER = 0x90;
 }
 
 // Active side, 0x38 request byte 3 and 0x10 request byte 2. Not the
@@ -72,11 +74,16 @@ namespace ActionState
   constexpr uint8_t COOLING = 0x02;
 }
 
-// Running state, 0x10 request byte 13 and reply byte 14. Only OFF has been
-// seen on the bus; the other values are in docs/p1p2-protocol.md.
+// Running state bits, 0x10 request byte 13 and reply byte 14. The values
+// seen are listed in docs/p1p2-protocol.md.
 namespace RunningState
 {
-  constexpr uint8_t OFF = 0x80;
+  constexpr uint8_t ON = 0x01;
+  constexpr uint8_t DEMAND = 0x02;
+  constexpr uint8_t FAN_ON = 0x04;
+  constexpr uint8_t COMPRESSOR = 0x20;
+  constexpr uint8_t FAN_STOPPED = 0x80;
+  constexpr uint8_t OFF = FAN_STOPPED;
 }
 
 // Fan speed values (bits 4-6, masked with 0x70)
@@ -88,15 +95,25 @@ namespace FanSpeed
   constexpr uint8_t MASK = 0x70;
 }
 
-// Bit 7 flag indicating a value has been changed by the auxiliary controller
+// Bit 7 flag indicating a value has been changed this cycle. The auxiliary
+// controller sets it in its reply, the main controller in its request.
 constexpr uint8_t AUX_CHANGED_FLAG = 0x80;
 
-// Power state
+// Power state. The main controller also sends 0x02 (turning off) and 0x03
+// (turning on) for one cycle; bit 0 is the state.
 namespace PowerState
 {
   constexpr uint8_t OFF = 0x00;
   constexpr uint8_t ON = 0x01;
 }
+
+inline bool power_is_on(uint8_t power) { return (power & PowerState::ON) != 0; }
+
+// Mode and fan bytes without the main controller's change flags.
+inline uint8_t plain_mode(uint8_t mode) { return mode & static_cast<uint8_t>(~OperatingMode::CHANGE_MARKER); }
+inline uint8_t plain_fan(uint8_t fan) { return fan & static_cast<uint8_t>(~AUX_CHANGED_FLAG); }
+
+inline bool compressor_running(uint8_t running_state) { return (running_state & RunningState::COMPRESSOR) != 0; }
 
 // =============================================================================
 // Packet Structures
@@ -270,13 +287,39 @@ inline bool decode_operating_status(const uint8_t *pkt, size_t length, Operating
     return false;
 
   const uint8_t *payload = &pkt[HEADER_LENGTH + shift];
-  out->power = (payload[0] & PowerState::ON) != 0;
+  out->power = power_is_on(pkt[HEADER_LENGTH]);   // byte 0 in both directions
   out->target_mode = payload[1];
   out->active_side = payload[2];
   out->target_temperature = payload[3];
   out->fan_speed = payload[5];
   out->running_state = payload[13];
   return true;
+}
+
+// What the unit is doing, from the running state and not from the mode.
+enum class Activity
+{
+  OFF,
+  IDLE,      // on, compressor stopped
+  FAN,       // fan only mode
+  COOLING,
+  HEATING,
+  DRYING,
+};
+
+inline Activity activity(const OperatingStatus &status)
+{
+  if (!status.power)
+    return Activity::OFF;
+  if (status.target_mode == OperatingMode::FAN_ONLY)
+    return Activity::FAN;
+  if (!compressor_running(status.running_state))
+    return Activity::IDLE;
+  if (status.target_mode == OperatingMode::DRY)
+    return Activity::DRYING;
+  if (status.active_side == ActionState::HEATING)
+    return Activity::HEATING;
+  return Activity::COOLING;
 }
 
 // Packet 0x11 request: the main controller's own sensor.
