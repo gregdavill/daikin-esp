@@ -31,6 +31,7 @@ Sources, as named in the tables:
 | `captures/20261215-wall-auto.log` | Wall controller: dry to "auto" (the bus shows cool) | 1895 |
 | `captures/20261215-wall-power-cycle.log` | Wall controller: off, on | 1256 |
 | `captures/20261215-ha-off-cool-setpoint-fan.log` | Home Assistant: off, cool, setpoint 24, fan low, setpoint 25, fan medium. Includes the API command lines | 3184 |
+| `captures/20261215-ha-auto-from-cool.log` | Wall controller: auto to cool (23:42:52). Home Assistant: heat/cool (23:43:31) | 2278 |
 
 No capture has a CRC error. Heat has not been captured; its values are from
 P1P2MQTT.
@@ -309,11 +310,17 @@ Request `00 f0 38`, 20 bytes (16 in P1P2MQTT). Component: **handled**.
 | 17 | 18, 19 | 19 while the wall controller's display is awake (from a button press until about 30 s after the last) | capture | |
 | 18..19 | c7 30 | Unknown | capture | |
 
-The wall controller's "auto" mode does not appear on the bus. With the
+The wall controller's "auto" mode does not appear in its requests. With the
 display showing auto the mode byte is 62 (cool) and no packet differs from
-plain cool; the controller chooses the side itself. Mode 63 has not been
-seen. A mode set from Home Assistant leaves the display on auto when it
-matches what auto had chosen.
+plain cool; the controller chooses the side itself. Switching the display
+between auto and cool sends nothing.
+
+Mode 63 works in the other direction only. Sent in the reply, it puts the
+wall controller's display into auto; its next request carries f2 and then
+62, the side it chose. So the auxiliary controller can set auto but cannot
+read it back, and cool (62) set from Home Assistant while the display is in
+auto leaves it in auto. Not tried: whether heat (61) or another mode from
+Home Assistant takes the display out of auto.
 
 Reply `40 f0 38`, 17 bytes (15 in P1P2MQTT):
 
@@ -342,6 +349,7 @@ request, about half a second later (capture `ha-off-cool-setpoint-fan`):
 | Cool | byte 0 = 01, byte 1 = 62, byte 3 = 80 | Unit on in cool |
 | Setpoint 24 | byte 2 = 18, no flag | Adopted |
 | Fan low | bytes 4 and 8 = 91 | Both the cooling and heating fan become 11 |
+| Auto | byte 1 = 63, byte 3 = 80 | Display shows auto; requests carry f2, then 62 |
 
 P1P2MQTT shows bit 7 clear in reply bytes 4 and 8 and does not mention 80 in
 byte 3; both are accepted here.
@@ -382,8 +390,10 @@ the code and item 2 is a naming question; the rest are open.
 5. Power values 02 and 03 are compared whole: 02 reads as on for a cycle.
 6. A setpoint from Home Assistant is dropped in dry and fan only, and not
    read back in those modes. The unit carries the cooling setpoint in both.
-7. Home Assistant is offered an auto mode (63) that this wall controller
-   never sends. Not tried: auto could choose heat.
+7. Home Assistant is offered an auto mode (63). It sets the wall
+   controller to auto, but the mode read back is cool or heat, so Home
+   Assistant shows heat/cool for a second and then cool, and setting cool
+   afterwards does not leave auto.
 8. A fan change from Home Assistant sets the heating fan as well as the
    cooling one; the wall controller keeps them separate.
 9. A heating setpoint of 17 is below the 18 minimum the component offers
@@ -397,8 +407,7 @@ the code and item 2 is a naming question; the rest are open.
 ## Captures still needed
 
 - heat, and a mode change to and from it
-- auto (63) sent from Home Assistant, in weather where heat does no harm
-- cool set from Home Assistant with the wall controller in plain cool and
-  in auto (issue 12)
+- fan only, dry or heat set from Home Assistant with the wall controller in
+  auto: does the display leave auto?
 - the filter alarm, when it next comes up
 - bus power-up, for 0x30, 0x31 and 0x32
