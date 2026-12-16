@@ -119,7 +119,7 @@ first, by up to a second.
 | Bit | Meaning |
 |---|---|
 | 01 | Unit on |
-| 02 | Demand: set just before the compressor starts, cleared just before it stops |
+| 02 | Unknown. Often set for a second or two before the compressor starts and cleared before it stops, but the compressor also starts without it (05, 25, 27), and it comes on for about 30 s with the unit off (82) |
 | 04 | Indoor fan commanded on |
 | 20 | Compressor running |
 | 80 | Indoor fan stopped |
@@ -132,7 +132,7 @@ first, by up to a second.
 | 07 | About to start the compressor; also 30 s in fan only |
 | 27 | Cooling or drying, compressor running |
 | 25 | For 1 to 2 s as the compressor stops |
-| 81, 83, a3 | Dry starting: fan stopped for 66 s, then demand, then compressor, then 27 |
+| 81, 83, a3 | Dry starting: fan stopped for 66 s, then bit 02, then compressor, then 27 |
 
 The compressor bit agrees with the coil temperature (0x11) and the speed
 bytes in 0x1F in every capture.
@@ -146,6 +146,15 @@ Reply `40 00 10`, 20 bytes. Component: **ignored**.
 The same fields one byte later: mode at 2, active side at 3, target at 4, fan
 at 6, running state at 14. Byte 8 is 3A as in P1P2MQTT. Byte 19 is 80 here,
 07 in P1P2MQTT.
+
+The main controller also sends the request once with direction 80
+(`80 00 10`) each time the unit is switched on or off at the wall controller,
+about a second before the ordinary request changes. Byte 0 is the new power
+state and byte 14 is 00 where the ordinary request has 40. No reply.
+
+```
+80 00 10 01 62 02 19 00 11 00 02 00 00 00 00 00 80 00 00 00 00 00 00
+```
 
 ### 0x11 temperatures
 
@@ -403,6 +412,23 @@ the code and item 2 is a naming question; the rest are open.
 11. Packets 0x12, 0x15, 0x1F, 0x20, 0xA1 and 0xB1 are not used. (They are
     logged when they change, and a type missing from this file is logged as
     a warning.)
+
+## Overnight run, 2026-12-15 to 16
+
+Twelve hours on the build with the fixes for items 1, 3, 4 and 5, logging at
+DEBUG (changes only), log not kept in the repo:
+
+- One receive error (`Bad parity`, a minute after boot); no CRC errors and
+  no undocumented packet types.
+- Compressor on 00:19 to 00:40, 09:04 to 10:14 and from 11:37; the action
+  read cooling in those periods and idle between, the compressor sensor
+  the same.
+- Off and on at the wall controller four times: power 02 and 03 each read
+  correctly in the same cycle.
+- A fan change at the wall controller (91): the reply carried 11.
+- `80 00 10` seen for the first time, see 0x10.
+- No mode change at the wall controller happened, so the mode marker fix
+  (item 3) is tested only on the host.
 
 ## Captures still needed
 
