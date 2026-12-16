@@ -425,7 +425,10 @@ DEBUG (changes only), log not kept in the repo:
   read cooling in those periods and idle between, the compressor sensor
   the same.
 - Off and on at the wall controller four times: power 02 and 03 each read
-  correctly in the same cycle.
+  correctly in the same cycle. The offs are the wall controller's auto-off
+  timer, set to 90 minutes here (on 09:02:36, off 10:32:36; on 11:35:59,
+  off 13:05:59). A timer off looks the same on the bus as a button press:
+  power 02 for one cycle.
 - A fan change at the wall controller (91): the reply carried 11.
 - `80 00 10` seen for the first time, see 0x10.
 - No mode change at the wall controller happened, so the mode marker fix
