@@ -132,6 +132,7 @@ first, by up to a second.
 | 07 | About to start the compressor; also 30 s in fan only |
 | 27 | Cooling or drying, compressor running |
 | 25 | For 1 to 2 s as the compressor stops |
+| a2 | For 5 s after switching off with the compressor running, then 82, then 80 |
 | 81, 83, a3 | Dry starting: fan stopped for 66 s, then bit 02, then compressor, then 27 |
 
 The compressor bit agrees with the coil temperature (0x11) and the speed
