@@ -79,7 +79,7 @@ namespace ActionState
 namespace RunningState
 {
   constexpr uint8_t ON = 0x01;
-  constexpr uint8_t DEMAND = 0x02;
+  constexpr uint8_t UNKNOWN_02 = 0x02;      // often set around a compressor start
   constexpr uint8_t FAN_ON = 0x04;
   constexpr uint8_t COMPRESSOR = 0x20;
   constexpr uint8_t FAN_STOPPED = 0x80;
@@ -408,8 +408,9 @@ public:
     NEW,
   };
 
-  // Headers seen on the bus: 17 scan addresses and about 25 others.
-  static constexpr size_t SLOTS = 48;
+  // Headers seen on the bus: 17 scan addresses and about 32 others. One
+  // more than fits is reported as NEW every time it is seen.
+  static constexpr size_t SLOTS = 64;
 
   Result update(const uint8_t *pkt, size_t length)
   {
