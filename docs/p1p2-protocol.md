@@ -32,6 +32,7 @@ Sources, as named in the tables:
 | `captures/20261215-wall-power-cycle.log` | Wall controller: off, on | 1256 |
 | `captures/20261215-ha-off-cool-setpoint-fan.log` | Home Assistant: off, cool, setpoint 24, fan low, setpoint 25, fan medium. Includes the API command lines | 3184 |
 | `captures/20261215-ha-auto-from-cool.log` | Wall controller: auto to cool (23:42:52). Home Assistant: heat/cool (23:43:31) | 2278 |
+| `captures/20261216-bus-rejoin.log` | The controller rebooting with the unit running (DEBUG log, first sight of each packet) | 43 lines |
 
 No capture has a CRC error. Heat has not been captured; its values are from
 P1P2MQTT.
@@ -281,8 +282,19 @@ The component must answer these.
 
 ### 0x30, 0x31, 0x32
 
-Not in the capture. The component acknowledges all three (0x30 and 0x31 with
-no payload, 0x32 with `01`). They are expected when the bus starts.
+Sent when the auxiliary controller starts answering (capture
+`20261216-bus-rejoin.log`, after a reboot with the unit running). Within one
+second the main controller sends 0x30, then 0x38, 0x39, 0x32, 0x3A, 0x35 and
+0x36, and from then on the normal cycle.
+
+| Packet | Payload | Component's reply |
+|---|---|---|
+| `00 f0 30` | `00 23 b0 00 20 11 1f 10 00 00 00 2c c7 70 0d 80 14 0f 70 02` | no payload |
+| `00 f0 32` | `c0 00 00 00` | `01` |
+
+The 0x30 payload shares most of its bytes with the 0x20 reply
+(`23 b0 00 20`, `2c c7 70 0d 80 14 0f 70`), as P1P2MQTT guessed. 0x31 was
+not sent.
 
 ### 0x35 and 0x36 names
 
@@ -434,10 +446,20 @@ DEBUG (changes only), log not kept in the repo:
 - No mode change at the wall controller happened, so the mode marker fix
   (item 3) is tested only on the host.
 
+## On Greg's dev branch, 2026-12-16
+
+The same changes repeated on the branch rebased onto `dev` (non-blocking
+transmit): off, cool, setpoint and fan from Home Assistant; fan, setpoint
+and mode from the wall controller. All adopted within half a second, no
+errors, no `TX busy`. A mode change at the wall controller (f0, f2) showed
+in Home Assistant as fan only and cool with no off in between, which
+confirms item 3 on the unit. `80 00 10` is also sent when the power change
+comes from Home Assistant.
+
 ## Captures still needed
 
 - heat, and a mode change to and from it
 - fan only, dry or heat set from Home Assistant with the wall controller in
   auto: does the display leave auto?
 - the filter alarm, when it next comes up
-- bus power-up, for 0x30, 0x31 and 0x32
+- bus power-up from cold, for 0x31
