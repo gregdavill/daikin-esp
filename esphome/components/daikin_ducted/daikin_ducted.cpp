@@ -217,7 +217,7 @@ namespace esphome
       {
         // Read mode from device
         climate::ClimateMode new_mode;
-        if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
+        if (!power_is_on(payload[ControlRequest::POWER_STATUS]))
         {
           new_mode = climate::CLIMATE_MODE_OFF;
         }
@@ -246,7 +246,7 @@ namespace esphome
 
       // Handle action state (always read from device)
       climate::ClimateAction new_action;
-      if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
+      if (!power_is_on(payload[ControlRequest::POWER_STATUS]))
       {
         new_action = climate::CLIMATE_ACTION_OFF;
       }

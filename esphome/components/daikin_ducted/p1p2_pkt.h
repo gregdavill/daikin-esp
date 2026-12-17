@@ -77,12 +77,16 @@ namespace FanSpeed
 // Bit 7 flag indicating a value has been changed by the auxiliary controller
 constexpr uint8_t AUX_CHANGED_FLAG = 0x80;
 
-// Power state
+// Power state. When the main controller switches the unit it sends 0x02
+// (turning off) or 0x03 (turning on) for one cycle before 0x00 or 0x01, so
+// bit 0 is the state.
 namespace PowerState
 {
   constexpr uint8_t OFF = 0x00;
   constexpr uint8_t ON = 0x01;
 }
+
+inline bool power_is_on(uint8_t power) { return (power & PowerState::ON) != 0; }
 
 // =============================================================================
 // Packet Structures

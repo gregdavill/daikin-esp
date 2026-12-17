@@ -83,11 +83,21 @@ static void test_lengths()
   CHECK(min_request_length(PacketType::POLL_AUX) == 4);
 }
 
+// 0x38 request byte 0 while the unit is switched at the wall controller.
+static void test_power()
+{
+  CHECK(!power_is_on(0x00));
+  CHECK(power_is_on(0x01));
+  CHECK(!power_is_on(0x02)); // turning off
+  CHECK(power_is_on(0x03));  // turning on
+}
+
 int main()
 {
   test_crc();
   test_temperatures();
   test_lengths();
+  test_power();
 
   if (failures)
   {
