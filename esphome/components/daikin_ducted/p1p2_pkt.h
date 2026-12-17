@@ -55,6 +55,8 @@ namespace OperatingMode
   constexpr uint8_t COOL = 0x62;
   constexpr uint8_t AUTO = 0x63;
   constexpr uint8_t DRY = 0x67;
+  // Added to the new mode for one cycle when the main controller changes it
+  constexpr uint8_t MAIN_CHANGED_FLAGS = 0x90;
 }
 
 // Current action/compressor state
@@ -74,7 +76,9 @@ namespace FanSpeed
   constexpr uint8_t MASK = 0x70;
 }
 
-// Bit 7 flag indicating a value has been changed by the auxiliary controller
+// Bit 7 flag indicating a value has been changed by the auxiliary controller.
+// The main controller sets the same bit in its requests for one cycle when it
+// changes the fan speed.
 constexpr uint8_t AUX_CHANGED_FLAG = 0x80;
 
 // Power state. When the main controller switches the unit it sends 0x02
@@ -87,6 +91,11 @@ namespace PowerState
 }
 
 inline bool power_is_on(uint8_t power) { return (power & PowerState::ON) != 0; }
+
+// Mode and fan speed bytes of a 0x38 request without the main controller's
+// change flags
+inline uint8_t plain_mode(uint8_t mode) { return mode & static_cast<uint8_t>(~OperatingMode::MAIN_CHANGED_FLAGS); }
+inline uint8_t plain_fan(uint8_t fan) { return fan & static_cast<uint8_t>(~AUX_CHANGED_FLAG); }
 
 // =============================================================================
 // Packet Structures

@@ -179,14 +179,14 @@ namespace esphome
       ControlResponse response = {
           .header = {Direction::RESPONSE, Address::AUX_CONTROLLER, PacketType::OPERATION_CONTROL},
           .power_status = static_cast<uint8_t>(payload[ControlRequest::POWER_STATUS] & PowerState::ON),
-          .operating_mode = payload[ControlRequest::OPERATING_MODE],
+          .operating_mode = plain_mode(payload[ControlRequest::OPERATING_MODE]),
           .cooling_setpoint = payload[ControlRequest::COOLING_SETPOINT],
           .unknown_6 = 0x00,
-          .cooling_fan_speed = payload[ControlRequest::COOLING_FAN_SPEED],
+          .cooling_fan_speed = plain_fan(payload[ControlRequest::COOLING_FAN_SPEED]),
           .unknown_8 = 0x00,
           .heating_setpoint = payload[ControlRequest::HEATING_SETPOINT],
           .unknown_10 = 0x00,
-          .heating_fan_speed = payload[ControlRequest::HEATING_FAN_SPEED],
+          .heating_fan_speed = plain_fan(payload[ControlRequest::HEATING_FAN_SPEED]),
           .unknown_12 = payload[ControlRequest::UNKNOWN_11],
           .unknown_13 = 0x00,
           .unknown_14 = 0x00,
@@ -223,7 +223,7 @@ namespace esphome
         }
         else
         {
-          new_mode = p1p2_to_climate_mode(payload[ControlRequest::OPERATING_MODE]);
+          new_mode = p1p2_to_climate_mode(plain_mode(payload[ControlRequest::OPERATING_MODE]));
         }
 
         if (new_mode != this->mode)

@@ -92,12 +92,30 @@ static void test_power()
   CHECK(power_is_on(0x03));  // turning on
 }
 
+// 0x38 request mode and fan bytes while they are changed at the wall
+// controller.
+static void test_change_flags()
+{
+  CHECK(plain_mode(0x62) == OperatingMode::COOL);
+  CHECK(plain_mode(0xf0) == OperatingMode::FAN_ONLY);
+  CHECK(plain_mode(0xf2) == OperatingMode::COOL);
+  CHECK(plain_mode(0xf7) == OperatingMode::DRY);
+  CHECK(plain_mode(0x61) == OperatingMode::HEAT);
+  CHECK(plain_mode(0x63) == OperatingMode::AUTO);
+
+  CHECK(plain_fan(0x31) == 0x31);
+  CHECK(plain_fan(0x91) == 0x11);
+  CHECK(plain_fan(0xb1) == 0x31);
+  CHECK(plain_fan(0xd1) == 0x51);
+}
+
 int main()
 {
   test_crc();
   test_temperatures();
   test_lengths();
   test_power();
+  test_change_flags();
 
   if (failures)
   {
