@@ -37,6 +37,75 @@ static const uint8_t FILTER_REQ[] = {0x00, 0xf0, 0x39, 0x00, 0x00, 0x00, 0x00, 0
 static const uint8_t SCAN_REQ[] = {0x00, 0x04, 0x20, 0x34, 0xd0};
 static const uint8_t NOT_SUPPORTED[] = {0x40, 0x00, 0xff, 0xe3};
 
+// Build a 0x10 response as the indoor unit sends it, from the fields that vary.
+static OperatingStatus status(bool power, uint8_t mode, uint8_t side, uint8_t state)
+{
+  uint8_t pkt[sizeof(STATUS_REPLY)];
+  memcpy(pkt, STATUS_REPLY, sizeof(pkt));
+  pkt[3] = power ? 0x01 : 0x00;
+  pkt[5] = mode;
+  pkt[6] = side;
+  pkt[17] = state;
+  pkt[sizeof(pkt) - 1] = calculate_crc(pkt, sizeof(pkt) - 1);
+  OperatingStatus s = {};
+  CHECK(decode_operating_status(pkt, sizeof(pkt), &s));
+  return s;
+}
+
+static void test_operating_status()
+{
+  OperatingStatus s = {};
+  CHECK(decode_operating_status(STATUS_REQ, sizeof(STATUS_REQ), &s));
+  CHECK(!s.power);
+  CHECK(s.target_mode == OperatingMode::COOL);
+  CHECK(s.active_side == ActionState::COOLING);
+  CHECK(s.target_temperature == 25);
+  CHECK(s.fan_speed == 0x31);
+  CHECK(s.running_state == RunningState::FAN_STOPPED);
+
+  OperatingStatus r = {};
+  CHECK(decode_operating_status(STATUS_REPLY, sizeof(STATUS_REPLY), &r));
+  CHECK(!r.power);
+  CHECK(r.target_mode == OperatingMode::COOL);
+  CHECK(r.active_side == ActionState::COOLING);
+  CHECK(r.target_temperature == 25);
+  CHECK(r.fan_speed == 0x31);
+  CHECK(r.running_state == RunningState::FAN_STOPPED);
+
+  // Truncated and wrong-type packets are refused.
+  CHECK(!decode_operating_status(STATUS_REQ, 16, &s));
+  CHECK(!decode_operating_status(TEMP_REQ, sizeof(TEMP_REQ), &s));
+}
+
+// Running states seen in the 0x10 response, with the mode and side sent
+// alongside them.
+static void test_activity()
+{
+  CHECK(activity(status(false, 0x62, 0x02, 0x80)) == Activity::OFF);
+  CHECK(activity(status(false, 0x62, 0x02, 0x82)) == Activity::OFF);
+  // Switched off mid-run: the compressor bit stays set for a few seconds.
+  CHECK(activity(status(false, 0x62, 0x02, 0xa2)) == Activity::OFF);
+  CHECK(activity(status(true, 0x62, 0x02, 0x27)) == Activity::COOLING);
+  CHECK(activity(status(true, 0x62, 0x02, 0x25)) == Activity::COOLING);
+  // Cool with the compressor stopped, and the step before it starts.
+  CHECK(activity(status(true, 0x62, 0x02, 0x05)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x62, 0x02, 0x07)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x60, 0x00, 0x05)) == Activity::FAN);
+  CHECK(activity(status(true, 0x60, 0x00, 0x07)) == Activity::FAN);
+  // Dry starting: fan stopped, then the compressor, then both.
+  CHECK(activity(status(true, 0x67, 0x02, 0x81)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x67, 0x02, 0x83)) == Activity::IDLE);
+  CHECK(activity(status(true, 0x67, 0x02, 0xa3)) == Activity::DRYING);
+  CHECK(activity(status(true, 0x67, 0x02, 0x27)) == Activity::DRYING);
+  // Heat was not captured; the side value is the one the component already used.
+  CHECK(activity(status(true, 0x61, 0x01, 0x27)) == Activity::HEATING);
+
+  CHECK(compressor_running(0x27));
+  CHECK(compressor_running(0xa3));
+  CHECK(!compressor_running(0x05));
+  CHECK(!compressor_running(0x80));
+}
+
 static void test_crc()
 {
   CHECK(crc_ok(STATUS_REQ, sizeof(STATUS_REQ)));
@@ -172,6 +241,8 @@ int main()
   test_known_packets();
   test_change_tracker();
   test_format_packet();
+  test_operating_status();
+  test_activity();
 
   if (failures)
   {

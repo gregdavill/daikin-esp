@@ -70,13 +70,26 @@ namespace OperatingMode
   constexpr uint8_t MAIN_CHANGED_FLAGS = 0x90;
 }
 
-// Current action/compressor state
+// Active side: 0x38 request byte 3 and 0x10 request byte 2. This follows the
+// mode, not the compressor: it reads COOLING in cool mode with the unit off.
 namespace ActionState
 {
-  constexpr uint8_t IDLE = 0x00;      // Fan running, compressor off
+  constexpr uint8_t IDLE = 0x00;      // Fan only mode
   constexpr uint8_t HEATING = 0x01;
   constexpr uint8_t COOLING = 0x02;
 }
+
+// Running state bits: 0x10 request byte 13 and response byte 14
+namespace RunningState
+{
+  constexpr uint8_t ON = 0x01;
+  constexpr uint8_t UNKNOWN_02 = 0x02;      // often set around a compressor start
+  constexpr uint8_t FAN_ON = 0x04;
+  constexpr uint8_t COMPRESSOR = 0x20;
+  constexpr uint8_t FAN_STOPPED = 0x80;     // the only bit set when the unit is off
+}
+
+inline bool compressor_running(uint8_t running_state) { return (running_state & RunningState::COMPRESSOR) != 0; }
 
 // Fan speed values (bits 4-6, masked with 0x70)
 namespace FanSpeed
@@ -301,6 +314,67 @@ inline bool decode_unit_temperatures(const uint8_t *pkt, size_t length, UnitTemp
   out->coolant = fixed_point_to_float(pkt[TemperaturePacket::COOLANT_TEMP_OFFSET],
                                       pkt[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
   return true;
+}
+
+// Packet 0x10, either direction. The response carries the fields one byte
+// later than the request, except the power byte.
+struct OperatingStatus
+{
+  bool power;
+  uint8_t target_mode;         // see OperatingMode
+  uint8_t active_side;         // see ActionState
+  uint8_t target_temperature;
+  uint8_t fan_speed;           // see FanSpeed
+  uint8_t running_state;       // see RunningState
+};
+
+inline bool decode_operating_status(const uint8_t *pkt, size_t length, OperatingStatus *out)
+{
+  size_t shift;
+  if (is_packet(pkt, Direction::REQUEST, Address::MAIN_CONTROLLER, PacketType::OPERATING_STATUS))
+    shift = 0;
+  else if (is_packet(pkt, Direction::RESPONSE, Address::MAIN_CONTROLLER, PacketType::OPERATING_STATUS))
+    shift = 1;
+  else
+    return false;
+
+  if (payload_length(length) < 14 + shift)
+    return false;
+
+  const uint8_t *payload = &pkt[HEADER_LENGTH + shift];
+  out->power = power_is_on(pkt[HEADER_LENGTH]);
+  out->target_mode = payload[1];
+  out->active_side = payload[2];
+  out->target_temperature = payload[3];
+  out->fan_speed = payload[5];
+  out->running_state = payload[13];
+  return true;
+}
+
+// What the unit is doing, from the running state and not from the mode
+enum class Activity
+{
+  OFF,
+  IDLE,      // on, compressor stopped
+  FAN,       // fan only mode
+  COOLING,
+  HEATING,
+  DRYING,
+};
+
+inline Activity activity(const OperatingStatus &status)
+{
+  if (!status.power)
+    return Activity::OFF;
+  if (status.target_mode == OperatingMode::FAN_ONLY)
+    return Activity::FAN;
+  if (!compressor_running(status.running_state))
+    return Activity::IDLE;
+  if (status.target_mode == OperatingMode::DRY)
+    return Activity::DRYING;
+  if (status.active_side == ActionState::HEATING)
+    return Activity::HEATING;
+  return Activity::COOLING;
 }
 
 // True for the packet types seen on the bus of an RZQ100LV1 system. Anything
