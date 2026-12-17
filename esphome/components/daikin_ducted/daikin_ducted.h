@@ -41,7 +41,7 @@ namespace esphome
       protected:
          static void callback(void *arg, const uint8_t buffer[], const uint32_t buffer_length);
 
-         void handle_temperature_packet(const uint8_t *buffer, bool is_response);
+         void handle_temperature_packet(const uint8_t *buffer, size_t length);
          void handle_control_packet(const uint8_t *payload);
          void sync_auxiliary_climate();
          void send_simple_response(uint8_t packet_type);

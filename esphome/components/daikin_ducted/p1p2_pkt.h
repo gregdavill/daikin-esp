@@ -212,6 +212,72 @@ inline bool crc_ok(const uint8_t *pkt, size_t length)
   return calculate_crc(pkt, length - 1) == pkt[length - 1];
 }
 
+// Payload bytes in a whole packet of the given length
+inline size_t payload_length(size_t packet_length)
+{
+  if (packet_length < HEADER_LENGTH + CRC_LENGTH)
+    return 0;
+  return packet_length - HEADER_LENGTH - CRC_LENGTH;
+}
+
+// Shortest request to the auxiliary controller that its handler can read
+inline size_t min_request_length(uint8_t packet_type)
+{
+  size_t payload = 0;
+  switch (packet_type)
+  {
+  case PacketType::OPERATION_CONTROL:
+    payload = ControlRequest::STATUS_FLAGS + 1;
+    break;
+  case PacketType::COUNTER_ALARM:
+    payload = CounterAlarm::FILTER_STATUS + 1;
+    break;
+  default:
+    break;
+  }
+  return HEADER_LENGTH + payload + CRC_LENGTH;
+}
+
+inline bool is_packet(const uint8_t *pkt, uint8_t direction, uint8_t address, uint8_t type)
+{
+  return pkt[0] == direction && pkt[1] == address && pkt[2] == type;
+}
+
+// The decoders below take a whole packet (header, payload, CRC) and its
+// length. They return false if the packet is another type or too short.
+
+// Packet 0x11 request: indoor temperature
+inline bool decode_indoor_temperature(const uint8_t *pkt, size_t length, float *out)
+{
+  if (!is_packet(pkt, Direction::REQUEST, Address::MAIN_CONTROLLER, PacketType::TEMPERATURES))
+    return false;
+  if (length < TemperaturePacket::INDOOR_TEMP_OFFSET + 2 + CRC_LENGTH)
+    return false;
+  *out = fixed_point_to_float(pkt[TemperaturePacket::INDOOR_TEMP_OFFSET],
+                              pkt[TemperaturePacket::INDOOR_TEMP_OFFSET + 1]);
+  return true;
+}
+
+// Packet 0x11 response: outdoor intake and coolant temperatures
+struct UnitTemperatures
+{
+  float outdoor_intake;
+  float coolant;
+};
+
+inline bool decode_unit_temperatures(const uint8_t *pkt, size_t length, UnitTemperatures *out)
+{
+  if (!is_packet(pkt, Direction::RESPONSE, Address::MAIN_CONTROLLER, PacketType::TEMPERATURES))
+    return false;
+  if (length < TemperaturePacket::COOLANT_TEMP_OFFSET + 2 + CRC_LENGTH)
+    return false;
+  out->outdoor_intake = fixed_point_to_float(pkt[TemperaturePacket::OUTDOOR_INTAKE_TEMP_OFFSET],
+                                             pkt[TemperaturePacket::OUTDOOR_INTAKE_TEMP_OFFSET + 1]);
+  out->coolant = fixed_point_to_float(pkt[TemperaturePacket::COOLANT_TEMP_OFFSET],
+                                      pkt[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
+  return true;
+}
+
 // Temperature change threshold for publishing state updates
 constexpr float TEMP_PUBLISH_THRESHOLD = 0.08f;
 

@@ -18,6 +18,8 @@ static int failures = 0;
     } \
   } while (0)
 
+static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
+
 // Captured with the unit off, 25 C setpoint, fan medium.
 static const uint8_t STATUS_REQ[] = {0x00, 0x00, 0x10, 0x00, 0x62, 0x02, 0x19, 0x00, 0x31, 0x00, 0x02, 0x00,
                                      0x00, 0x00, 0x00, 0x00, 0x80, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28};
@@ -52,9 +54,40 @@ static void test_crc()
   CHECK(!crc_ok(SCAN_REQ, 3));
 }
 
+static void test_temperatures()
+{
+  float t = 0;
+  CHECK(decode_indoor_temperature(TEMP_REQ, sizeof(TEMP_REQ), &t));
+  CHECK(near(t, 27.0625f));
+  CHECK(!decode_indoor_temperature(TEMP_REPLY, sizeof(TEMP_REPLY), &t));
+  CHECK(!decode_indoor_temperature(TEMP_REQ, 10, &t));
+
+  UnitTemperatures u = {};
+  CHECK(decode_unit_temperatures(TEMP_REPLY, sizeof(TEMP_REPLY), &u));
+  CHECK(near(u.outdoor_intake, 30.125f));
+  CHECK(near(u.coolant, 27.797f));
+  CHECK(!decode_unit_temperatures(TEMP_REQ, sizeof(TEMP_REQ), &u));
+  CHECK(!decode_unit_temperatures(TEMP_REPLY, 16, &u));
+}
+
+static void test_lengths()
+{
+  CHECK(payload_length(sizeof(CONTROL_REQ)) == 20);
+  CHECK(payload_length(sizeof(FILTER_REQ)) == 13);
+  CHECK(payload_length(sizeof(NOT_SUPPORTED)) == 0);
+  CHECK(payload_length(2) == 0);
+  CHECK(sizeof(CONTROL_REQ) >= min_request_length(PacketType::OPERATION_CONTROL));
+  CHECK(sizeof(FILTER_REQ) >= min_request_length(PacketType::COUNTER_ALARM));
+  CHECK(min_request_length(PacketType::OPERATION_CONTROL) == 20);
+  CHECK(min_request_length(PacketType::COUNTER_ALARM) == 11);
+  CHECK(min_request_length(PacketType::POLL_AUX) == 4);
+}
+
 int main()
 {
   test_crc();
+  test_temperatures();
+  test_lengths();
 
   if (failures)
   {

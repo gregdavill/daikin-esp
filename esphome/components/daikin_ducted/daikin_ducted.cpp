@@ -127,30 +127,25 @@ namespace esphome
     // Packet Handlers
     // ==========================================================================
 
-    void DaikinClimate::handle_temperature_packet(const uint8_t *buffer, bool is_response)
+    void DaikinClimate::handle_temperature_packet(const uint8_t *buffer, size_t length)
     {
-      size_t temp_offset = TemperaturePacket::INDOOR_TEMP_OFFSET;
-      float temperature = fixed_point_to_float(buffer[temp_offset], buffer[temp_offset + 1]);
+      UnitTemperatures unit;
+      float temperature;
 
-      if (is_response)
+      if (decode_unit_temperatures(buffer, length, &unit))
       {
-        // Response packet: outdoor intake temperature
-        ESP_LOGI(TAG, "Outdoor intake: %.2fC", temperature);
+        // Response packet: outdoor intake and coolant temperatures
+        ESP_LOGI(TAG, "Outdoor intake: %.2fC", unit.outdoor_intake);
         if (this->outdoor_intake_temperature_sensor_ != nullptr)
         {
-          this->outdoor_intake_temperature_sensor_->publish_state(temperature);
+          this->outdoor_intake_temperature_sensor_->publish_state(unit.outdoor_intake);
         }
-
-        // Coolant temperature at different offset
-        float coolant_temp = fixed_point_to_float(
-            buffer[TemperaturePacket::COOLANT_TEMP_OFFSET],
-            buffer[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
         if (this->coolant_temperature_sensor_ != nullptr)
         {
-          this->coolant_temperature_sensor_->publish_state(coolant_temp);
+          this->coolant_temperature_sensor_->publish_state(unit.coolant);
         }
       }
-      else
+      else if (decode_indoor_temperature(buffer, length, &temperature))
       {
         // Request packet: indoor temperature
         ESP_LOGI(TAG, "Indoor: %.2fC", temperature);
@@ -167,6 +162,10 @@ namespace esphome
         {
           this->indoor_temperature_sensor_->publish_state(temperature);
         }
+      }
+      else
+      {
+        ESP_LOGW(TAG, "Temperature packet not understood (dir=0x%02X len=%u)", buffer[0], static_cast<unsigned>(length));
       }
     }
 
@@ -410,6 +409,9 @@ namespace esphome
     {
       DaikinClimate *self = static_cast<DaikinClimate *>(arg);
 
+      if (buffer_length < HEADER_LENGTH + CRC_LENGTH)
+        return;
+
       // Validate CRC
       uint8_t received_crc = buffer[buffer_length - 1];
       uint8_t calculated_crc = calculate_crc(buffer, buffer_length - 1);
@@ -429,15 +431,21 @@ namespace esphome
       // Handle temperature packets (from main controller, address 0x00)
       if (address == Address::MAIN_CONTROLLER && packet_type == PacketType::TEMPERATURES)
       {
-        bool is_response = (direction == Direction::RESPONSE);
-        self->handle_temperature_packet(buffer, is_response);
+        self->handle_temperature_packet(buffer, buffer_length);
         return;
       }
 
       // Handle packets addressed to us (auxiliary controller, address 0xF0)
       if (direction == Direction::REQUEST && address == Address::AUX_CONTROLLER)
       {
-        const uint8_t *payload = &buffer[3];
+        const uint8_t *payload = &buffer[HEADER_LENGTH];
+
+        // No reply to a request too short to read: the main controller repeats it
+        if (buffer_length < min_request_length(packet_type))
+        {
+          ESP_LOGW(TAG, "Packet 0x%02X too short (len=%u)", packet_type, static_cast<unsigned>(buffer_length));
+          return;
+        }
 
         switch (packet_type)
         {
