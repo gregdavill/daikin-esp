@@ -185,6 +185,11 @@ namespace esphome
         return;
       }
 
+      if (this->compressor_binary_sensor_ != nullptr)
+      {
+        this->compressor_binary_sensor_->publish_state(status.power && compressor_running(status.running_state));
+      }
+
       climate::ClimateAction new_action = activity_to_climate_action(activity(status));
       if (new_action != this->action)
       {
