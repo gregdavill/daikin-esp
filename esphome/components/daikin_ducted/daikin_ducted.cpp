@@ -11,44 +11,6 @@ namespace esphome
 
     static const char *const TAG = "daikin_ducted.climate";
 
-    // ==========================================================================
-    // CRC Calculation
-    // ==========================================================================
-
-    static const uint8_t CRC_TABLE[256] = {
-        0x00, 0xd0, 0x13, 0xc3, 0x26, 0xf6, 0x35, 0xe5, 0x4c, 0x9c, 0x5f, 0x8f,
-        0x6a, 0xba, 0x79, 0xa9, 0x98, 0x48, 0x8b, 0x5b, 0xbe, 0x6e, 0xad, 0x7d,
-        0xd4, 0x04, 0xc7, 0x17, 0xf2, 0x22, 0xe1, 0x31, 0x83, 0x53, 0x90, 0x40,
-        0xa5, 0x75, 0xb6, 0x66, 0xcf, 0x1f, 0xdc, 0x0c, 0xe9, 0x39, 0xfa, 0x2a,
-        0x1b, 0xcb, 0x08, 0xd8, 0x3d, 0xed, 0x2e, 0xfe, 0x57, 0x87, 0x44, 0x94,
-        0x71, 0xa1, 0x62, 0xb2, 0xb5, 0x65, 0xa6, 0x76, 0x93, 0x43, 0x80, 0x50,
-        0xf9, 0x29, 0xea, 0x3a, 0xdf, 0x0f, 0xcc, 0x1c, 0x2d, 0xfd, 0x3e, 0xee,
-        0x0b, 0xdb, 0x18, 0xc8, 0x61, 0xb1, 0x72, 0xa2, 0x47, 0x97, 0x54, 0x84,
-        0x36, 0xe6, 0x25, 0xf5, 0x10, 0xc0, 0x03, 0xd3, 0x7a, 0xaa, 0x69, 0xb9,
-        0x5c, 0x8c, 0x4f, 0x9f, 0xae, 0x7e, 0xbd, 0x6d, 0x88, 0x58, 0x9b, 0x4b,
-        0xe2, 0x32, 0xf1, 0x21, 0xc4, 0x14, 0xd7, 0x07, 0xd9, 0x09, 0xca, 0x1a,
-        0xff, 0x2f, 0xec, 0x3c, 0x95, 0x45, 0x86, 0x56, 0xb3, 0x63, 0xa0, 0x70,
-        0x41, 0x91, 0x52, 0x82, 0x67, 0xb7, 0x74, 0xa4, 0x0d, 0xdd, 0x1e, 0xce,
-        0x2b, 0xfb, 0x38, 0xe8, 0x5a, 0x8a, 0x49, 0x99, 0x7c, 0xac, 0x6f, 0xbf,
-        0x16, 0xc6, 0x05, 0xd5, 0x30, 0xe0, 0x23, 0xf3, 0xc2, 0x12, 0xd1, 0x01,
-        0xe4, 0x34, 0xf7, 0x27, 0x8e, 0x5e, 0x9d, 0x4d, 0xa8, 0x78, 0xbb, 0x6b,
-        0x6c, 0xbc, 0x7f, 0xaf, 0x4a, 0x9a, 0x59, 0x89, 0x20, 0xf0, 0x33, 0xe3,
-        0x06, 0xd6, 0x15, 0xc5, 0xf4, 0x24, 0xe7, 0x37, 0xd2, 0x02, 0xc1, 0x11,
-        0xb8, 0x68, 0xab, 0x7b, 0x9e, 0x4e, 0x8d, 0x5d, 0xef, 0x3f, 0xfc, 0x2c,
-        0xc9, 0x19, 0xda, 0x0a, 0xa3, 0x73, 0xb0, 0x60, 0x85, 0x55, 0x96, 0x46,
-        0x77, 0xa7, 0x64, 0xb4, 0x51, 0x81, 0x42, 0x92, 0x3b, 0xeb, 0x28, 0xf8,
-        0x1d, 0xcd, 0x0e, 0xde};
-
-    static uint8_t calculate_crc(const uint8_t *data, size_t length)
-    {
-      uint8_t crc = 0;
-      for (size_t i = 0; i < length; i++)
-      {
-        crc = CRC_TABLE[(crc ^ data[i]) & 0xFF];
-      }
-      return crc;
-    }
-
     static void finalize_and_send(HomebusRMT &bus, uint8_t *packet, size_t length)
     {
       packet[length - 1] = calculate_crc(packet, length - 1);
@@ -97,17 +59,23 @@ namespace esphome
       }
     }
 
-    static climate::ClimateAction p1p2_to_climate_action(uint8_t action)
+    static climate::ClimateAction activity_to_climate_action(Activity activity)
     {
-      switch (action)
+      switch (activity)
       {
-      case ActionState::HEATING:
-        return climate::CLIMATE_ACTION_HEATING;
-      case ActionState::COOLING:
-        return climate::CLIMATE_ACTION_COOLING;
-      case ActionState::IDLE:
-      default:
+      case Activity::IDLE:
+        return climate::CLIMATE_ACTION_IDLE;
+      case Activity::FAN:
         return climate::CLIMATE_ACTION_FAN;
+      case Activity::COOLING:
+        return climate::CLIMATE_ACTION_COOLING;
+      case Activity::HEATING:
+        return climate::CLIMATE_ACTION_HEATING;
+      case Activity::DRYING:
+        return climate::CLIMATE_ACTION_DRYING;
+      case Activity::OFF:
+      default:
+        return climate::CLIMATE_ACTION_OFF;
       }
     }
 
@@ -160,33 +128,28 @@ namespace esphome
     // Packet Handlers
     // ==========================================================================
 
-    void DaikinClimate::handle_temperature_packet(const uint8_t *buffer, bool is_response)
+    void DaikinClimate::handle_temperature_packet(const uint8_t *buffer, size_t length)
     {
-      size_t temp_offset = TemperaturePacket::INDOOR_TEMP_OFFSET;
-      float temperature = fixed_point_to_float(buffer[temp_offset], buffer[temp_offset + 1]);
+      UnitTemperatures unit;
+      float temperature;
 
-      if (is_response)
+      if (decode_unit_temperatures(buffer, length, &unit))
       {
-        // Response packet: outdoor intake temperature
-        ESP_LOGI(TAG, "Outdoor intake: %.2fC", temperature);
+        // Response packet: outdoor intake and coolant temperatures
+        ESP_LOGV(TAG, "Outdoor intake: %.2fC, coolant: %.2fC", unit.intake, unit.coil);
         if (this->outdoor_intake_temperature_sensor_ != nullptr)
         {
-          this->outdoor_intake_temperature_sensor_->publish_state(temperature);
+          this->outdoor_intake_temperature_sensor_->publish_state(unit.intake);
         }
-
-        // Coolant temperature at different offset
-        float coolant_temp = fixed_point_to_float(
-            buffer[TemperaturePacket::COOLANT_TEMP_OFFSET],
-            buffer[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
         if (this->coolant_temperature_sensor_ != nullptr)
         {
-          this->coolant_temperature_sensor_->publish_state(coolant_temp);
+          this->coolant_temperature_sensor_->publish_state(unit.coil);
         }
       }
-      else
+      else if (decode_controller_temperature(buffer, length, &temperature))
       {
         // Request packet: indoor temperature
-        ESP_LOGI(TAG, "Indoor: %.2fC", temperature);
+        ESP_LOGV(TAG, "Indoor: %.2fC", temperature);
         this->current_temperature = temperature;
 
         if (fabs(this->last_temp_state - this->current_temperature) > TEMP_PUBLISH_THRESHOLD)
@@ -201,11 +164,39 @@ namespace esphome
           this->indoor_temperature_sensor_->publish_state(temperature);
         }
       }
+      else
+      {
+        ESP_LOGW(TAG, "Temperature packet too short (len=%u)", static_cast<unsigned>(length));
+      }
+    }
+
+    // The indoor unit's 0x10 reply: the action and the compressor state.
+    void DaikinClimate::handle_status_packet(const uint8_t *buffer, size_t length)
+    {
+      OperatingStatus status;
+      if (!decode_operating_status(buffer, length, &status))
+      {
+        ESP_LOGW(TAG, "Status packet too short (len=%u)", static_cast<unsigned>(length));
+        return;
+      }
+
+      if (this->compressor_binary_sensor_ != nullptr)
+      {
+        this->compressor_binary_sensor_->publish_state(status.power && compressor_running(status.running_state));
+      }
+
+      climate::ClimateAction new_action = activity_to_climate_action(activity(status));
+      if (new_action != this->action)
+      {
+        this->action = new_action;
+        this->publish_state();
+        this->sync_auxiliary_climate();
+      }
     }
 
     void DaikinClimate::handle_control_packet(const uint8_t *payload)
     {
-      ESP_LOGI(TAG, "Control message (0x38)");
+      ESP_LOGV(TAG, "Control message (0x38)");
 
       bool state_changed = false;
 
@@ -213,35 +204,36 @@ namespace esphome
       ControlResponse response = {
           .header = {Direction::RESPONSE, Address::AUX_CONTROLLER, PacketType::OPERATION_CONTROL},
           .power_status = static_cast<uint8_t>(payload[ControlRequest::POWER_STATUS] & PowerState::ON),
-          .operating_mode = payload[ControlRequest::OPERATING_MODE],
+          .operating_mode = plain_mode(payload[ControlRequest::OPERATING_MODE]),
           .cooling_setpoint = payload[ControlRequest::COOLING_SETPOINT],
-          .reserved_6 = 0x00,
-          .cooling_fan_speed = payload[ControlRequest::COOLING_FAN_SPEED],
-          .reserved_8 = 0x00,
+          .unknown_6 = 0x00,
+          .cooling_fan_speed = plain_fan(payload[ControlRequest::COOLING_FAN_SPEED]),
+          .unknown_8 = 0x00,
           .heating_setpoint = payload[ControlRequest::HEATING_SETPOINT],
-          .reserved_10 = 0x00,
-          .heating_fan_speed = payload[ControlRequest::HEATING_FAN_SPEED],
+          .unknown_10 = 0x00,
+          .heating_fan_speed = plain_fan(payload[ControlRequest::HEATING_FAN_SPEED]),
           .unknown_12 = payload[ControlRequest::UNKNOWN_11],
-          .reserved_13 = 0x00,
-          .reserved_14 = 0x00,
-          .reserved_15 = 0x00,
+          .unknown_13 = 0x00,
+          .unknown_14 = 0x00,
+          .unknown_15 = 0x00,
           .status_flags = payload[ControlRequest::STATUS_FLAGS],
-          .reserved_17 = 0x00,
-          .reserved_18 = 0x00,
-          .reserved_19 = 0x00,
+          .unknown_17 = 0x00,
+          .unknown_18 = 0x00,
+          .unknown_19 = 0x00,
           .crc = 0xFF};
 
       // Handle mode changes
       if (this->mode_updated)
       {
-        if(this->mode == climate::CLIMATE_MODE_OFF){
+        if (this->mode == climate::CLIMATE_MODE_OFF)
+        {
           response.power_status = PowerState::OFF;
         }
-        else 
+        else
         {
           response.power_status = PowerState::ON;
           response.operating_mode = climate_mode_to_p1p2(this->mode);
-          response.reserved_6 = FanSpeed::CHANGED_FLAG; // Signal mode change
+          response.unknown_6 = AUX_CHANGED_FLAG;
         }
         this->mode_updated = false;
         state_changed = true;
@@ -250,13 +242,13 @@ namespace esphome
       {
         // Read mode from device
         climate::ClimateMode new_mode;
-        if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
+        if (!power_is_on(payload[ControlRequest::POWER_STATUS]))
         {
           new_mode = climate::CLIMATE_MODE_OFF;
         }
         else
         {
-          new_mode = p1p2_to_climate_mode(payload[ControlRequest::OPERATING_MODE]);
+          new_mode = p1p2_to_climate_mode(plain_mode(payload[ControlRequest::OPERATING_MODE]));
         }
 
         if (new_mode != this->mode)
@@ -277,28 +269,13 @@ namespace esphome
         }
       }
 
-      // Handle action state (always read from device)
-      climate::ClimateAction new_action;
-      if (payload[ControlRequest::POWER_STATUS] == PowerState::OFF)
-      {
-        new_action = climate::CLIMATE_ACTION_OFF;
-      }
-      else
-      {
-        new_action = p1p2_to_climate_action(payload[ControlRequest::CURRENT_ACTION]);
-      }
-
-      if (new_action != this->action)
-      {
-        this->action = new_action;
-        state_changed = true;
-      }
+      // The action comes from the status packet, see handle_status_packet().
 
       // Handle fan speed changes
       if (this->fan_updated)
       {
         uint8_t fan_speed = climate_fan_to_p1p2(this->fan_mode.value_or(climate::CLIMATE_FAN_MEDIUM));
-        uint8_t speed_with_flag = fan_speed | FanSpeed::CHANGED_FLAG;
+        uint8_t speed_with_flag = fan_speed | AUX_CHANGED_FLAG;
 
         response.cooling_fan_speed = (payload[ControlRequest::COOLING_FAN_SPEED] & ~FanSpeed::MASK) | speed_with_flag;
         response.heating_fan_speed = (payload[ControlRequest::HEATING_FAN_SPEED] & ~FanSpeed::MASK) | speed_with_flag;
@@ -308,9 +285,12 @@ namespace esphome
       }
       else
       {
-        // Read fan speed from device
-        auto new_fan_mode = p1p2_to_climate_fan(payload[ControlRequest::COOLING_FAN_SPEED]);
-        int new_fan_speed = p1p2_fan_to_speed_level(payload[ControlRequest::COOLING_FAN_SPEED]);
+        // Read fan speed from the register matching the current mode
+        uint8_t fan_reg = (this->mode == climate::CLIMATE_MODE_HEAT)
+            ? payload[ControlRequest::HEATING_FAN_SPEED]
+            : payload[ControlRequest::COOLING_FAN_SPEED];
+        auto new_fan_mode = p1p2_to_climate_fan(fan_reg);
+        int new_fan_speed = p1p2_fan_to_speed_level(fan_reg);
 
         if (new_fan_mode != this->fan_mode)
         {
@@ -329,13 +309,19 @@ namespace esphome
       // Handle target temperature changes
       if (this->target_temperature_updated)
       {
+        uint8_t setpoint = static_cast<uint8_t>(this->target_temperature);
         if (this->mode == climate::CLIMATE_MODE_COOL)
         {
-          response.cooling_setpoint = static_cast<uint8_t>(this->target_temperature);
+          response.cooling_setpoint = setpoint;
         }
         else if (this->mode == climate::CLIMATE_MODE_HEAT)
         {
-          response.heating_setpoint = static_cast<uint8_t>(this->target_temperature);
+          response.heating_setpoint = setpoint;
+        }
+        else if (this->mode == climate::CLIMATE_MODE_HEAT_COOL)
+        {
+          response.cooling_setpoint = setpoint;
+          response.heating_setpoint = setpoint;
         }
 
         this->target_temperature_updated = false;
@@ -353,6 +339,10 @@ namespace esphome
         else if (this->mode == climate::CLIMATE_MODE_HEAT)
         {
           new_target = payload[ControlRequest::HEATING_SETPOINT];
+        }
+        else if (this->mode == climate::CLIMATE_MODE_HEAT_COOL)
+        {
+          new_target = payload[ControlRequest::COOLING_SETPOINT];
         }
 
         if (new_target != static_cast<uint8_t>(this->target_temperature))
@@ -412,6 +402,10 @@ namespace esphome
     void DaikinClimate::send_simple_response(uint8_t packet_type, const uint8_t *data, size_t data_len)
     {
       uint8_t response[16] = {Direction::RESPONSE, Address::AUX_CONTROLLER, packet_type};
+      if (3 + data_len + 1 > sizeof(response)) {
+        ESP_LOGE(TAG, "Response too large: %u bytes", 3 + data_len + 1);
+        return;
+      }
       memcpy(&response[3], data, data_len);
       response[3 + data_len] = 0xFF; // CRC placeholder
       finalize_and_send(this->homebus_, response, 3 + data_len + 1);
@@ -424,6 +418,9 @@ namespace esphome
     void DaikinClimate::callback(void *arg, const uint8_t buffer[], const uint32_t buffer_length)
     {
       DaikinClimate *self = static_cast<DaikinClimate *>(arg);
+
+      if (buffer_length < HEADER_LENGTH + CRC_LENGTH)
+        return;
 
       // Validate CRC
       uint8_t received_crc = buffer[buffer_length - 1];
@@ -441,23 +438,38 @@ namespace esphome
       uint8_t address = buffer[1];
       uint8_t packet_type = buffer[2];
 
+      self->log_packet(buffer, buffer_length);
+
       // Handle temperature packets (from main controller, address 0x00)
       if (address == Address::MAIN_CONTROLLER && packet_type == PacketType::TEMPERATURES)
       {
-        bool is_response = (direction == Direction::RESPONSE);
-        self->handle_temperature_packet(buffer, is_response);
+        self->handle_temperature_packet(buffer, buffer_length);
+        return;
+      }
+
+      if (direction == Direction::RESPONSE && address == Address::MAIN_CONTROLLER &&
+          packet_type == PacketType::OPERATING_STATUS)
+      {
+        self->handle_status_packet(buffer, buffer_length);
         return;
       }
 
       // Handle packets addressed to us (auxiliary controller, address 0xF0)
       if (direction == Direction::REQUEST && address == Address::AUX_CONTROLLER)
       {
-        const uint8_t *payload = &buffer[3];
+        const uint8_t *payload = &buffer[HEADER_LENGTH];
+
+        // No reply to a request too short to read: the main controller repeats it.
+        if (buffer_length < min_request_length(packet_type))
+        {
+          ESP_LOGW(TAG, "Packet 0x%02X too short (len=%lu)", packet_type, buffer_length);
+          return;
+        }
 
         switch (packet_type)
         {
         case PacketType::POLL_AUX:
-          ESP_LOGI(TAG, "Poll auxiliary controller");
+          ESP_LOGD(TAG, "Poll auxiliary controller");
           self->send_simple_response(PacketType::POLL_AUX);
           break;
 
@@ -467,10 +479,9 @@ namespace esphome
 
         case PacketType::COUNTER_ALARM:
         {
-          ESP_LOGI(TAG, "Counter/alarm request");
+          ESP_LOGV(TAG, "Counter/alarm request");
 
-          // (payload[6]) contains filter status: 0x02
-          bool filter_needs_clean = (payload[6] == 0x02);
+          bool filter_needs_clean = (payload[CounterAlarm::FILTER_STATUS] == CounterAlarm::FILTER_NEEDS_CLEAN);
           if (self->filter_clean_binary_sensor_ != nullptr)
           {
             self->filter_clean_binary_sensor_->publish_state(filter_needs_clean);
@@ -484,14 +495,14 @@ namespace esphome
         // Packet is static but needs acknowledgement
         case PacketType::UNKNOWN_31:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x31");
+          ESP_LOGD(TAG, "Unknown packet 0x31");
           self->send_simple_response(PacketType::UNKNOWN_31);
           break;
         }
 
         case PacketType::UNKNOWN_32:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x32");
+          ESP_LOGD(TAG, "Unknown packet 0x32");
           const uint8_t data[] = {0x01};
           self->send_simple_response(PacketType::UNKNOWN_32, data, sizeof(data));
           break;
@@ -499,27 +510,54 @@ namespace esphome
 
         case PacketType::UNKNOWN_3A:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x3A");
+          ESP_LOGV(TAG, "Unknown packet 0x3A");
           const uint8_t data[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
           self->send_simple_response(PacketType::UNKNOWN_3A, data, sizeof(data));
           break;
         }
 
         case PacketType::OUTDOOR_UNIT_NAME:
-          ESP_LOGI(TAG, "Outdoor unit name: %s", reinterpret_cast<const char *>(payload));
+        {
+          int name_len = buffer_length - 4; // 3 header bytes + 1 CRC byte
+          ESP_LOGI(TAG, "Outdoor unit name: %.*s", name_len, reinterpret_cast<const char *>(payload));
           self->send_simple_response(PacketType::OUTDOOR_UNIT_NAME);
           break;
+        }
 
         case PacketType::INDOOR_UNIT_NAME:
-          ESP_LOGI(TAG, "Indoor unit name: %s", reinterpret_cast<const char *>(payload));
+        {
+          int name_len = buffer_length - 4; // 3 header bytes + 1 CRC byte
+          ESP_LOGI(TAG, "Indoor unit name: %.*s", name_len, reinterpret_cast<const char *>(payload));
           self->send_simple_response(PacketType::INDOOR_UNIT_NAME);
           break;
+        }
 
         default:
-          ESP_LOGVV(TAG, "Unhandled packet: dir=0x%02X addr=0x%02X type=0x%02X len=%lu",
-                    direction, address, packet_type, buffer_length);
+          // log_packet() has already reported it; nothing to send.
           break;
         }
+      }
+    }
+
+    // A packet is logged when its bytes differ from the last one with the same
+    // header, in the format tools/p1p2log.py reads. Types missing from
+    // docs/p1p2-protocol.md are logged as warnings.
+    void DaikinClimate::log_packet(const uint8_t *buffer, size_t length)
+    {
+      ChangeTracker::Result result = this->tracker_.update(buffer, length);
+      if (result == ChangeTracker::SAME)
+        return;
+
+      char str[PACKET_STRING_LENGTH];
+      format_packet(str, sizeof(str), buffer, length);
+
+      if (!is_known_packet(buffer))
+      {
+        ESP_LOGW(TAG, "Undocumented packet: %s", str);
+      }
+      else
+      {
+        ESP_LOGD(TAG, "%s: %s", result == ChangeTracker::NEW ? "First" : "Changed", str);
       }
     }
 

@@ -8,12 +8,14 @@ from esphome.const import (
     ICON_THERMOMETER,
     DEVICE_CLASS_TEMPERATURE,
     DEVICE_CLASS_PROBLEM,
+    DEVICE_CLASS_RUNNING,
     STATE_CLASS_MEASUREMENT,
 )
 
 CONF_HOMEKIT_CLIMATE = "homekit_climate"
 CONF_HOMEKIT_FAN = "homekit_fan"
 CONF_FILTER_CLEAN = "filter_clean"
+CONF_COMPRESSOR = "compressor"
 CONF_RX_PIN = "rx_pin"
 CONF_TX_PIN = "tx_pin"
 CONF_ENABLE_PIN = "enable_pin"
@@ -56,6 +58,9 @@ CONFIG_SCHEMA = climate.climate_schema(DaikinClimate).extend(
         cv.Optional(CONF_FILTER_CLEAN): binary_sensor.binary_sensor_schema(
             device_class=DEVICE_CLASS_PROBLEM,
         ),
+        cv.Optional(CONF_COMPRESSOR): binary_sensor.binary_sensor_schema(
+            device_class=DEVICE_CLASS_RUNNING,
+        ),
     }
 )
 
@@ -84,6 +89,10 @@ async def to_code(config):
     if CONF_FILTER_CLEAN in config:
         sens = await binary_sensor.new_binary_sensor(config[CONF_FILTER_CLEAN])
         cg.add(var.set_filter_clean_binary_sensor(sens))
+
+    if CONF_COMPRESSOR in config:
+        sens = await binary_sensor.new_binary_sensor(config[CONF_COMPRESSOR])
+        cg.add(var.set_compressor_binary_sensor(sens))
 
     if CONF_HOMEKIT_CLIMATE in config:
         hk_config = config[CONF_HOMEKIT_CLIMATE]

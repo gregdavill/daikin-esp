@@ -3,18 +3,19 @@ esphome:
   friendly_name: "ESP32 WiFi Daikin Controller"
   name_add_mac_suffix: True
 
-  platformio_options:
-    board_build.flash_mode: dio
-
 esp32:
   board: esp32-c3-devkitm-1
+  flash_mode: dio
   framework:
     type: esp-idf
+    advanced:
+      flash_chip: generic
   variant: ESP32C3
 
-# Enable logging
+# Packets are logged at DEBUG when they change. VERY_VERBOSE logs every
+# packet, for bus captures (docs/p1p2-protocol.md); it slows the device.
 logger:
-  level: VERY_VERBOSE
+  level: DEBUG
   hardware_uart: UART0
   baud_rate: 2500000
 
@@ -71,6 +72,9 @@ climate:
       
     filter_clean:
       name: "Filter Status"
+
+    compressor:
+      name: "Compressor"
 
 text_sensor:
   - platform: git_ref

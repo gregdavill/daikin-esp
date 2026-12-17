@@ -14,3 +14,4 @@ The PCB repo contains a few different designs:
 The current firmware targets the `esp-daikin` + `hb-bob` PCB combo. Initial flashing is done with a serial connection to the ESP32-C3. Once flashed OTA updates are supported.
 The firmware makes use of esphome to provide the WiFi and Home Assistant code base. A simple C++ component is used to handle the low level encoding, and protocol level decoding.
 
+The bus packets seen on one system, and what the component does with each, are in [docs/p1p2-protocol.md](docs/p1p2-protocol.md).

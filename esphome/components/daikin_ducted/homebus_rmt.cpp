@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <string.h>
+#include <cinttypes>
 #include "esp_check.h"
 
 #include "homebus_rmt.h"
@@ -92,27 +93,27 @@ namespace esphome
         size_t bit_pos = 0;
         while (sampling_time < (HOMEBUS_BIT_DURATION * (11)))
         {
-          if (symbol_index > symbol_num)
+          if (symbol_index >= symbol_num)
           {
-            ESP_LOGE(TAG, "Invalid symbol index %lu > %lu", symbol_index, symbol_num);
-            ESP_LOGE(TAG, "byte_pos = %lu, bit_pos = %lu, accumulator = %lu", byte_pos, bit_pos, accumulator);
+            ESP_LOGE(TAG, "Invalid symbol index %u > %zu", symbol_index, symbol_num);
+            ESP_LOGE(TAG, "byte_pos = %zu, bit_pos = %zu, accumulator = %u", byte_pos, bit_pos, accumulator);
 
             return byte_pos;
           }
 
           rmt_symbol_word_t *symbol = &rmt_symbols[symbol_index];
 
-          if ((symbol_index <= symbol_num))
+          if ((symbol_index < symbol_num))
           {
 
             if (symbol->duration0 > (HOMEBUS_BIT_DURATION * (11)))
             {
-              ESP_LOGE(TAG, "Invalid symbol duration0: %lu > %lu", symbol->duration0, (HOMEBUS_BIT_DURATION * (11)));
+              ESP_LOGE(TAG, "Invalid symbol duration0: %u > %" PRIu32, symbol->duration0, (HOMEBUS_BIT_DURATION * (11)));
               return byte_pos;
             }
             if (symbol->duration1 > (HOMEBUS_BIT_DURATION * (11)))
             {
-              ESP_LOGE(TAG, "Invalid symbol duration1: %lu > %lu", symbol->duration1, (HOMEBUS_BIT_DURATION * (11)));
+              ESP_LOGE(TAG, "Invalid symbol duration1: %u > %" PRIu32, symbol->duration1, (HOMEBUS_BIT_DURATION * (11)));
               return byte_pos;
             }
 
@@ -126,8 +127,8 @@ namespace esphome
 
             accumulator += symbol->duration1;
           }
-          // Pad out accumulator if we've timed out
-          if ((symbol_index == symbol_num) || (symbol->duration1 == 0))
+          // Pad out accumulator if we've reached the last symbol or timed out
+          if ((symbol_index == symbol_num - 1) || (symbol->duration1 == 0))
           {
             accumulator += HOMEBUS_BIT_DURATION * 11;
           }
@@ -145,13 +146,13 @@ namespace esphome
         /* Check framing and parity */
         if ((decoded_byte & 0x001) == 0x001)
         {
-          ESP_LOGE(TAG, "Bad Start framing, %lu (byte:0x%03x, idx=%u, len=%u)", accumulator, decoded_byte, symbol_index, byte_pos);
+          ESP_LOGE(TAG, "Bad Start framing, %u (byte:0x%03x, idx=%u, len=%zu)", accumulator, decoded_byte, symbol_index, byte_pos);
           print_packet(decoded_bytes, byte_pos);
           return 0;
         }
         if ((decoded_byte & 0x400) != 0x400)
         {
-          ESP_LOGE(TAG, "Bad Stop framing, %lu (byte:0x%03x, idx=%u, len=%u)", accumulator, decoded_byte, symbol_index, byte_pos);
+          ESP_LOGE(TAG, "Bad Stop framing, %u (byte:0x%03x, idx=%u, len=%zu)", accumulator, decoded_byte, symbol_index, byte_pos);
           print_packet(decoded_bytes, byte_pos);
 
           for(int i = 0; i < 18; i++)
@@ -169,7 +170,7 @@ namespace esphome
 
         if (++byte_pos >= max_buffer_length)
         {
-          ESP_LOGE(TAG, "Over max length: %lu > %lu", byte_pos, max_buffer_length);
+          ESP_LOGE(TAG, "Over max length: %zu > %zu", byte_pos, max_buffer_length);
           return 0;
         }
       }
@@ -210,6 +211,15 @@ namespace esphome
       start_receive_isr(store);
 
       return false;  // No high priority task woken
+    }
+
+    static bool IRAM_ATTR rmt_tx_done_callback(rmt_channel_handle_t channel,
+                                                const rmt_tx_done_event_data_t *edata,
+                                                void *user_data)
+    {
+      volatile bool *tx_complete = (volatile bool *)user_data;
+      *tx_complete = true;
+      return false;
     }
 
     HomebusRMT::~HomebusRMT()
@@ -318,6 +328,17 @@ namespace esphome
         return;
       }
 
+      // Register TX done callback
+      rmt_tx_event_callbacks_t tx_cbs = {};
+      tx_cbs.on_trans_done = rmt_tx_done_callback;
+      error = rmt_tx_register_event_callbacks(this->tx_channel_, &tx_cbs, const_cast<bool *>(&this->tx_complete_));
+      if (error != ESP_OK)
+      {
+        ESP_LOGE(TAG, "Failed to register TX callbacks: %s", esp_err_to_name(error));
+        this->mark_failed();
+        return;
+      }
+
       // Create copy encoder for raw symbol transmission
       rmt_copy_encoder_config_t encoder_config = {};
       error = rmt_new_copy_encoder(&encoder_config, &this->tx_encoder_);
@@ -383,6 +404,11 @@ namespace esphome
       if (this->is_failed())
         return;
 
+      if (this->tx_pending_ || this->tx_in_progress_) {
+        ESP_LOGW(TAG, "TX busy, dropping packet");
+        return;
+      }
+
       rmt_symbol_word_t *tx_symbols = this->rmt_tx_buffer_;
 
       rmt_symbol_word_t homebus_bit0_symbol = {};
@@ -424,25 +450,9 @@ namespace esphome
         tx_symbols[symbol_index++] = homebus_bit1_symbol;
       }
 
-      delay(10);
-
-      rmt_transmit_config_t tx_cfg = {};
-      tx_cfg.loop_count = 0;
-      tx_cfg.flags.eot_level = 1;  // idle high
-
-      esp_err_t err = rmt_transmit(this->tx_channel_, this->tx_encoder_,
-                                    this->rmt_tx_buffer_,
-                                    tx_data_size * 11 * sizeof(rmt_symbol_word_t),
-                                    &tx_cfg);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "TX transmit failed: %s", esp_err_to_name(err));
-        return;
-      }
-
-      err = rmt_tx_wait_all_done(this->tx_channel_, portMAX_DELAY);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "TX wait failed: %s", esp_err_to_name(err));
-      }
+      this->tx_pending_symbols_ = tx_data_size * SYMBOLS_PER_BYTE;
+      this->tx_queued_at_ = millis();
+      this->tx_pending_ = true;
     }
 
     void HomebusRMT::dump_config()
@@ -457,6 +467,37 @@ namespace esphome
     {
       if (this->is_failed())
         return;
+
+      // --- TX state machine (non-blocking) ---
+
+      // Check if an in-progress transmission has completed (set by ISR callback)
+      if (this->tx_in_progress_ && this->tx_complete_) {
+        this->tx_in_progress_ = false;
+        this->tx_complete_ = false;
+      }
+
+      // Start pending transmission after guard delay
+      if (this->tx_pending_ && !this->tx_in_progress_) {
+        if (millis() - this->tx_queued_at_ >= TX_GUARD_DELAY_MS) {
+          rmt_transmit_config_t tx_cfg = {};
+          tx_cfg.loop_count = 0;
+          tx_cfg.flags.eot_level = 1;  // idle high
+
+          esp_err_t err = rmt_transmit(this->tx_channel_, this->tx_encoder_,
+                                        this->rmt_tx_buffer_,
+                                        this->tx_pending_symbols_ * sizeof(rmt_symbol_word_t),
+                                        &tx_cfg);
+          if (err != ESP_OK) {
+            ESP_LOGE(TAG, "TX transmit failed: %s", esp_err_to_name(err));
+          } else {
+            this->tx_complete_ = false;
+            this->tx_in_progress_ = true;
+          }
+          this->tx_pending_ = false;
+        }
+      }
+
+      // --- RX processing ---
 
       if (this->store_.overflow) {
         ESP_LOGW(TAG, "RX buffer overflow");
