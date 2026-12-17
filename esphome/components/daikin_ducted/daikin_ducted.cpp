@@ -135,7 +135,7 @@ namespace esphome
       if (decode_unit_temperatures(buffer, length, &unit))
       {
         // Response packet: outdoor intake and coolant temperatures
-        ESP_LOGI(TAG, "Outdoor intake: %.2fC", unit.outdoor_intake);
+        ESP_LOGV(TAG, "Outdoor intake: %.2fC, coolant: %.2fC", unit.outdoor_intake, unit.coolant);
         if (this->outdoor_intake_temperature_sensor_ != nullptr)
         {
           this->outdoor_intake_temperature_sensor_->publish_state(unit.outdoor_intake);
@@ -148,7 +148,7 @@ namespace esphome
       else if (decode_indoor_temperature(buffer, length, &temperature))
       {
         // Request packet: indoor temperature
-        ESP_LOGI(TAG, "Indoor: %.2fC", temperature);
+        ESP_LOGV(TAG, "Indoor: %.2fC", temperature);
         this->current_temperature = temperature;
 
         if (fabs(this->last_temp_state - this->current_temperature) > TEMP_PUBLISH_THRESHOLD)
@@ -171,7 +171,7 @@ namespace esphome
 
     void DaikinClimate::handle_control_packet(const uint8_t *payload)
     {
-      ESP_LOGI(TAG, "Control message (0x38)");
+      ESP_LOGV(TAG, "Control message (0x38)");
 
       bool state_changed = false;
 
@@ -428,6 +428,8 @@ namespace esphome
       uint8_t address = buffer[1];
       uint8_t packet_type = buffer[2];
 
+      self->log_packet(buffer, buffer_length);
+
       // Handle temperature packets (from main controller, address 0x00)
       if (address == Address::MAIN_CONTROLLER && packet_type == PacketType::TEMPERATURES)
       {
@@ -450,7 +452,7 @@ namespace esphome
         switch (packet_type)
         {
         case PacketType::POLL_AUX:
-          ESP_LOGI(TAG, "Poll auxiliary controller");
+          ESP_LOGD(TAG, "Poll auxiliary controller");
           self->send_simple_response(PacketType::POLL_AUX);
           break;
 
@@ -460,7 +462,7 @@ namespace esphome
 
         case PacketType::COUNTER_ALARM:
         {
-          ESP_LOGI(TAG, "Counter/alarm request");
+          ESP_LOGV(TAG, "Counter/alarm request");
 
           bool filter_needs_clean = (payload[CounterAlarm::FILTER_STATUS] == CounterAlarm::FILTER_NEEDS_CLEAN);
           if (self->filter_clean_binary_sensor_ != nullptr)
@@ -476,14 +478,14 @@ namespace esphome
         // Packet is static but needs acknowledgement
         case PacketType::UNKNOWN_31:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x31");
+          ESP_LOGD(TAG, "Unknown packet 0x31");
           self->send_simple_response(PacketType::UNKNOWN_31);
           break;
         }
 
         case PacketType::UNKNOWN_32:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x32");
+          ESP_LOGD(TAG, "Unknown packet 0x32");
           const uint8_t data[] = {0x01};
           self->send_simple_response(PacketType::UNKNOWN_32, data, sizeof(data));
           break;
@@ -491,7 +493,7 @@ namespace esphome
 
         case PacketType::UNKNOWN_3A:
         {
-          ESP_LOGI(TAG, "Unknown packet 0x3A");
+          ESP_LOGV(TAG, "Unknown packet 0x3A");
           const uint8_t data[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
           self->send_simple_response(PacketType::UNKNOWN_3A, data, sizeof(data));
           break;
@@ -514,10 +516,30 @@ namespace esphome
         }
 
         default:
-          ESP_LOGVV(TAG, "Unhandled packet: dir=0x%02X addr=0x%02X type=0x%02X len=%lu",
-                    direction, address, packet_type, buffer_length);
+          // log_packet() has already reported it; nothing to send
           break;
         }
+      }
+    }
+
+    // Log a packet when its bytes differ from the last one with the same
+    // header. Packet types that have not been seen before are warnings.
+    void DaikinClimate::log_packet(const uint8_t *buffer, size_t length)
+    {
+      ChangeTracker::Result result = this->tracker_.update(buffer, length);
+      if (result == ChangeTracker::SAME)
+        return;
+
+      char str[PACKET_STRING_LENGTH];
+      format_packet(str, sizeof(str), buffer, length);
+
+      if (!is_known_packet(buffer))
+      {
+        ESP_LOGW(TAG, "Unknown packet type: %s", str);
+      }
+      else
+      {
+        ESP_LOGD(TAG, "%s: %s", result == ChangeTracker::NEW ? "First" : "Changed", str);
       }
     }
 

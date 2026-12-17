@@ -7,6 +7,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 namespace esphome
 {
@@ -35,8 +37,14 @@ namespace Address
 // Packet types (third byte)
 namespace PacketType
 {
+  constexpr uint8_t BUS_80 = 0x00;            // 80 80 00, no payload
   constexpr uint8_t OPERATING_STATUS = 0x10;
   constexpr uint8_t TEMPERATURES = 0x11;
+  constexpr uint8_t UNKNOWN_12 = 0x12;
+  constexpr uint8_t UNKNOWN_15 = 0x15;
+  constexpr uint8_t UNIT_ON = 0x18;           // 80 00 18, follows the power state
+  constexpr uint8_t UNKNOWN_1F = 0x1F;
+  constexpr uint8_t SCAN = 0x20;              // sent to addresses 0x00 to 0x10
   constexpr uint8_t POLL_AUX = 0x30;
   constexpr uint8_t UNKNOWN_32 = 0x32;
   constexpr uint8_t OUTDOOR_UNIT_NAME = 0x35;
@@ -45,6 +53,9 @@ namespace PacketType
   constexpr uint8_t COUNTER_ALARM = 0x39;
   constexpr uint8_t UNKNOWN_3A = 0x3A;
   constexpr uint8_t UNKNOWN_31 = 0x31;
+  constexpr uint8_t OUTDOOR_UNIT_NAME_A1 = 0xA1;
+  constexpr uint8_t INDOOR_UNIT_NAME_B1 = 0xB1;
+  constexpr uint8_t NOT_SUPPORTED = 0xFF;     // response to 0x15
 }
 
 // Operating modes
@@ -181,6 +192,7 @@ inline float fixed_point_to_float(uint8_t integer, uint8_t fraction)
 
 constexpr size_t HEADER_LENGTH = 3;   // direction, address, type
 constexpr size_t CRC_LENGTH = 1;
+constexpr size_t MAX_PACKET_LENGTH = 24;
 
 inline constexpr uint8_t CRC_TABLE[256] = {
     0x00, 0xd0, 0x13, 0xc3, 0x26, 0xf6, 0x35, 0xe5, 0x4c, 0x9c, 0x5f, 0x8f,
@@ -289,6 +301,113 @@ inline bool decode_unit_temperatures(const uint8_t *pkt, size_t length, UnitTemp
   out->coolant = fixed_point_to_float(pkt[TemperaturePacket::COOLANT_TEMP_OFFSET],
                                       pkt[TemperaturePacket::COOLANT_TEMP_OFFSET + 1]);
   return true;
+}
+
+// True for the packet types seen on the bus of an RZQ100LV1 system. Anything
+// else is worth a warning in the log.
+inline bool is_known_packet(const uint8_t *pkt)
+{
+  switch (pkt[2])
+  {
+  case PacketType::BUS_80:
+    return pkt[0] == Direction::INIT;
+  case PacketType::OPERATING_STATUS:
+  case PacketType::TEMPERATURES:
+  case PacketType::UNKNOWN_12:
+  case PacketType::UNKNOWN_15:
+  case PacketType::UNIT_ON:
+  case PacketType::UNKNOWN_1F:
+  case PacketType::SCAN:
+  case PacketType::POLL_AUX:
+  case PacketType::UNKNOWN_31:
+  case PacketType::UNKNOWN_32:
+  case PacketType::OUTDOOR_UNIT_NAME:
+  case PacketType::INDOOR_UNIT_NAME:
+  case PacketType::OPERATION_CONTROL:
+  case PacketType::COUNTER_ALARM:
+  case PacketType::UNKNOWN_3A:
+  case PacketType::OUTDOOR_UNIT_NAME_A1:
+  case PacketType::INDOOR_UNIT_NAME_B1:
+  case PacketType::NOT_SUPPORTED:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Remembers the last packet seen for each header (direction, address, type),
+// so that a packet can be logged when it changes and not every time it is
+// sent.
+class ChangeTracker
+{
+public:
+  enum Result
+  {
+    SAME,
+    CHANGED,
+    NEW,
+  };
+
+  // An RZQ100LV1 system shows about 50 headers, 17 of them the 0x20 scan.
+  // A header that does not fit is reported as NEW every time it is seen.
+  static constexpr size_t SLOTS = 64;
+
+  Result update(const uint8_t *pkt, size_t length)
+  {
+    // FNV-1a over the whole packet
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < length; i++)
+    {
+      hash = (hash ^ pkt[i]) * 16777619u;
+    }
+
+    for (size_t i = 0; i < this->used_; i++)
+    {
+      Slot &slot = this->slots_[i];
+      if (memcmp(slot.header, pkt, HEADER_LENGTH) != 0)
+        continue;
+      if (slot.hash == hash)
+        return SAME;
+      slot.hash = hash;
+      return CHANGED;
+    }
+
+    if (this->used_ < SLOTS)
+    {
+      Slot &slot = this->slots_[this->used_++];
+      memcpy(slot.header, pkt, HEADER_LENGTH);
+      slot.hash = hash;
+    }
+    return NEW;
+  }
+
+protected:
+  struct Slot
+  {
+    uint8_t header[HEADER_LENGTH];
+    uint32_t hash;
+  };
+
+  Slot slots_[SLOTS] = {};
+  size_t used_ = 0;
+};
+
+// Formats a packet as "len=05 pkt=[00 04 20 34 d0]", the form the bus driver
+// logs at VERY_VERBOSE. PACKET_STRING_LENGTH is room for a full packet.
+constexpr size_t PACKET_STRING_LENGTH = 16 + MAX_PACKET_LENGTH * 3;
+
+inline void format_packet(char *out, size_t out_size, const uint8_t *pkt, size_t length)
+{
+  int pos = snprintf(out, out_size, "len=%02u pkt=[", static_cast<unsigned>(length));
+  for (size_t i = 0; i < length && pos > 0 && static_cast<size_t>(pos) + 4 < out_size; i++)
+  {
+    pos += snprintf(out + pos, out_size - pos, i ? " %02x" : "%02x", pkt[i]);
+  }
+  if (pos > 0 && static_cast<size_t>(pos) + 1 < out_size)
+  {
+    out[pos++] = ']';
+    out[pos] = 0;
+  }
 }
 
 // Temperature change threshold for publishing state updates

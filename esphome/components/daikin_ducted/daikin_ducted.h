@@ -13,6 +13,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/component.h"
 #include "homebus_rmt.h"
+#include "p1p2_pkt.h"
 
 namespace esphome
 {
@@ -42,12 +43,14 @@ namespace esphome
          static void callback(void *arg, const uint8_t buffer[], const uint32_t buffer_length);
 
          void handle_temperature_packet(const uint8_t *buffer, size_t length);
+         void log_packet(const uint8_t *buffer, size_t length);
          void handle_control_packet(const uint8_t *payload);
          void sync_auxiliary_climate();
          void send_simple_response(uint8_t packet_type);
          void send_simple_response(uint8_t packet_type, const uint8_t *data, size_t data_len);
 
          HomebusRMT homebus_;
+         ChangeTracker tracker_;
 
          bool mode_updated = false;
          bool fan_updated = false;

@@ -29,6 +29,7 @@ static const uint8_t TEMP_REQ[] = {0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x0
                                    0x1b, 0x10, 0x00, 0x00, 0x00, 0x00, 0xa8};
 static const uint8_t TEMP_REPLY[] = {0x40, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
                                      0x20, 0x00, 0x00, 0x00, 0x00, 0x1b, 0xcc, 0x22};
+static const uint8_t UNIT_ON[] = {0x80, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x86};
 static const uint8_t CONTROL_REQ[] = {0x00, 0xf0, 0x38, 0x00, 0x00, 0x62, 0x02, 0x19, 0x00, 0x31, 0x00, 0x11,
                                       0x00, 0x31, 0x01, 0x00, 0x2a, 0x10, 0xc0, 0x38, 0x18, 0xc7, 0x30, 0x6d};
 static const uint8_t FILTER_REQ[] = {0x00, 0xf0, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -42,6 +43,7 @@ static void test_crc()
   CHECK(crc_ok(STATUS_REPLY, sizeof(STATUS_REPLY)));
   CHECK(crc_ok(TEMP_REQ, sizeof(TEMP_REQ)));
   CHECK(crc_ok(TEMP_REPLY, sizeof(TEMP_REPLY)));
+  CHECK(crc_ok(UNIT_ON, sizeof(UNIT_ON)));
   CHECK(crc_ok(CONTROL_REQ, sizeof(CONTROL_REQ)));
   CHECK(crc_ok(FILTER_REQ, sizeof(FILTER_REQ)));
   CHECK(crc_ok(SCAN_REQ, sizeof(SCAN_REQ)));
@@ -109,6 +111,57 @@ static void test_change_flags()
   CHECK(plain_fan(0xd1) == 0x51);
 }
 
+static void test_known_packets()
+{
+  CHECK(is_known_packet(STATUS_REQ));
+  CHECK(is_known_packet(TEMP_REPLY));
+  CHECK(is_known_packet(UNIT_ON));
+  CHECK(is_known_packet(CONTROL_REQ));
+  CHECK(is_known_packet(SCAN_REQ));
+  CHECK(is_known_packet(NOT_SUPPORTED));
+  const uint8_t unknown[] = {0x00, 0xf0, 0x3f, 0x00};
+  CHECK(!is_known_packet(unknown));
+}
+
+static void test_change_tracker()
+{
+  ChangeTracker tracker;
+  CHECK(tracker.update(STATUS_REQ, sizeof(STATUS_REQ)) == ChangeTracker::NEW);
+  CHECK(tracker.update(STATUS_REQ, sizeof(STATUS_REQ)) == ChangeTracker::SAME);
+  // The reply has the same type but is tracked on its own.
+  CHECK(tracker.update(STATUS_REPLY, sizeof(STATUS_REPLY)) == ChangeTracker::NEW);
+  CHECK(tracker.update(STATUS_REQ, sizeof(STATUS_REQ)) == ChangeTracker::SAME);
+
+  uint8_t changed[sizeof(STATUS_REQ)];
+  memcpy(changed, STATUS_REQ, sizeof(changed));
+  changed[3] = 0x01;
+  CHECK(tracker.update(changed, sizeof(changed)) == ChangeTracker::CHANGED);
+  CHECK(tracker.update(changed, sizeof(changed)) == ChangeTracker::SAME);
+  CHECK(tracker.update(STATUS_REQ, sizeof(STATUS_REQ)) == ChangeTracker::CHANGED);
+
+  // More headers than slots: the extra ones always report NEW, none crash.
+  ChangeTracker full;
+  for (int i = 0; i < 2 * static_cast<int>(ChangeTracker::SLOTS); i++)
+  {
+    const uint8_t pkt[] = {0x00, static_cast<uint8_t>(i), 0x20, 0x34, 0x00};
+    CHECK(full.update(pkt, sizeof(pkt)) == ChangeTracker::NEW);
+  }
+  const uint8_t first[] = {0x00, 0x00, 0x20, 0x34, 0x00};
+  CHECK(full.update(first, sizeof(first)) == ChangeTracker::SAME);
+}
+
+static void test_format_packet()
+{
+  char out[32];
+  format_packet(out, sizeof(out), SCAN_REQ, sizeof(SCAN_REQ));
+  CHECK(strcmp(out, "len=05 pkt=[00 04 20 34 d0]") == 0);
+
+  // Output that does not fit is cut short, still terminated.
+  char small[16];
+  format_packet(small, sizeof(small), STATUS_REQ, sizeof(STATUS_REQ));
+  CHECK(strlen(small) < sizeof(small));
+}
+
 int main()
 {
   test_crc();
@@ -116,6 +169,9 @@ int main()
   test_lengths();
   test_power();
   test_change_flags();
+  test_known_packets();
+  test_change_tracker();
+  test_format_packet();
 
   if (failures)
   {
