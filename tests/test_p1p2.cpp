@@ -1,0 +1,66 @@
+// Host tests for the packet helpers in p1p2_pkt.h. The packets were captured
+// from the bus of an RZQ100LV1 system. Build and run: tests/run.sh
+#include "../esphome/components/daikin_ducted/p1p2_pkt.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+using namespace esphome::daikin_ducted;
+
+static int failures = 0;
+
+#define CHECK(cond) \
+  do { \
+    if (!(cond)) { \
+      printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      failures++; \
+    } \
+  } while (0)
+
+// Captured with the unit off, 25 C setpoint, fan medium.
+static const uint8_t STATUS_REQ[] = {0x00, 0x00, 0x10, 0x00, 0x62, 0x02, 0x19, 0x00, 0x31, 0x00, 0x02, 0x00,
+                                     0x00, 0x00, 0x00, 0x00, 0x80, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28};
+static const uint8_t STATUS_REPLY[] = {0x40, 0x00, 0x10, 0x00, 0x00, 0x62, 0x02, 0x19, 0x00, 0x31, 0x00, 0x3a,
+                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x80, 0x22};
+static const uint8_t TEMP_REQ[] = {0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                   0x1b, 0x10, 0x00, 0x00, 0x00, 0x00, 0xa8};
+static const uint8_t TEMP_REPLY[] = {0x40, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
+                                     0x20, 0x00, 0x00, 0x00, 0x00, 0x1b, 0xcc, 0x22};
+static const uint8_t CONTROL_REQ[] = {0x00, 0xf0, 0x38, 0x00, 0x00, 0x62, 0x02, 0x19, 0x00, 0x31, 0x00, 0x11,
+                                      0x00, 0x31, 0x01, 0x00, 0x2a, 0x10, 0xc0, 0x38, 0x18, 0xc7, 0x30, 0x6d};
+static const uint8_t FILTER_REQ[] = {0x00, 0xf0, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x95};
+static const uint8_t SCAN_REQ[] = {0x00, 0x04, 0x20, 0x34, 0xd0};
+static const uint8_t NOT_SUPPORTED[] = {0x40, 0x00, 0xff, 0xe3};
+
+static void test_crc()
+{
+  CHECK(crc_ok(STATUS_REQ, sizeof(STATUS_REQ)));
+  CHECK(crc_ok(STATUS_REPLY, sizeof(STATUS_REPLY)));
+  CHECK(crc_ok(TEMP_REQ, sizeof(TEMP_REQ)));
+  CHECK(crc_ok(TEMP_REPLY, sizeof(TEMP_REPLY)));
+  CHECK(crc_ok(CONTROL_REQ, sizeof(CONTROL_REQ)));
+  CHECK(crc_ok(FILTER_REQ, sizeof(FILTER_REQ)));
+  CHECK(crc_ok(SCAN_REQ, sizeof(SCAN_REQ)));
+  CHECK(crc_ok(NOT_SUPPORTED, sizeof(NOT_SUPPORTED)));
+
+  uint8_t bad[sizeof(SCAN_REQ)];
+  memcpy(bad, SCAN_REQ, sizeof(bad));
+  bad[3] ^= 0x01;
+  CHECK(!crc_ok(bad, sizeof(bad)));
+  CHECK(!crc_ok(SCAN_REQ, 3));
+}
+
+int main()
+{
+  test_crc();
+
+  if (failures)
+  {
+    printf("%d failed\n", failures);
+    return 1;
+  }
+  printf("ok\n");
+  return 0;
+}
