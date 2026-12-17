@@ -456,6 +456,14 @@ in Home Assistant as fan only and cool with no off in between, which
 confirms item 3 on the unit. `80 00 10` is also sent when the power change
 comes from Home Assistant.
 
+Twenty-four hours on that build (2026-12-16 16:47 to 2026-12-17 16:57,
+DEBUG log, not kept in the repo): no receive errors of any kind, no
+`TX busy`, no "took a long time" warnings, no undocumented packets. Nine
+compressor runs and fifteen power changes, all followed. Five of seven
+complete runs ended exactly 90.0 minutes after power-on, including one
+switched on from Home Assistant, so the wall controller's auto-off timer
+starts whichever side switches the unit on.
+
 ## Captures still needed
 
 - heat, and a mode change to and from it
