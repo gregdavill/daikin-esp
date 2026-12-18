@@ -317,8 +317,6 @@ namespace esphome
       tx_config.gpio_num = static_cast<gpio_num_t>(this->tx_pin_);
       tx_config.trans_queue_depth = 1;
       tx_config.flags.invert_out = 0;
-      tx_config.flags.io_od_mode = false;
-      tx_config.flags.io_loop_back = false;
 
       error = rmt_new_tx_channel(&tx_config, &this->tx_channel_);
       if (error != ESP_OK)
