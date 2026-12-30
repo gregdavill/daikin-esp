@@ -1,3 +1,8 @@
+/*
+ * SPDX-FileCopyrightText: 2024-2026 Greg Davill and contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 #include "daikin_ducted.h"
 #include "homebus_rmt.h"
 #include "p1p2_pkt.h"

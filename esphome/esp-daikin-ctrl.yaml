@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Greg Davill and contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
 esphome:
   name: esp-daikin-ctrl
   friendly_name: "ESP32 WiFi Daikin Controller"

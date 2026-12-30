@@ -1,3 +1,10 @@
+# SPDX-FileCopyrightText: 2023 RoboMagus
+# SPDX-FileCopyrightText: 2026 Greg Davill
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Modified from https://github.com/RoboMagus/esphome-gitref-sensor
+
 import logging
 from pathlib import Path
 

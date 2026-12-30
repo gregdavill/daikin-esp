@@ -1,3 +1,12 @@
+/*
+ * SPDX-FileCopyrightText: 2023 RoboMagus
+ * SPDX-FileCopyrightText: 2026 Greg Davill
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Originally from https://github.com/RoboMagus/esphome-gitref-sensor
+ * Modified 2026-02-07: added log.h include, corrected namespace comment.
+ */
 #pragma once
 
 #include "esphome/core/helpers.h"

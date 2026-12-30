@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Greg Davill and contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
