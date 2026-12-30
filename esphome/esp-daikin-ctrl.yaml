@@ -16,9 +16,10 @@ esp32:
       flash_chip: generic
   variant: ESP32C3
 
-# Enable logging
+# Packets are logged at DEBUG when they change. VERY_VERBOSE logs every
+# packet received; it slows the device and is for short captures only.
 logger:
-  level: VERY_VERBOSE
+  level: DEBUG
   hardware_uart: UART0
   baud_rate: 2500000
 
@@ -75,6 +76,9 @@ climate:
       
     filter_clean:
       name: "Filter Status"
+
+    compressor:
+      name: "Compressor"
 
 text_sensor:
   - platform: git_ref
